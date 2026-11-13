@@ -49,6 +49,13 @@ describe('diffTicks', () => {
     expect(diffTicks(base, next)).toBeNull();
   });
 
+  it('returns null at once for a block with no task items', () => {
+    const { block } = firstBlock('just a paragraph\n');
+    expect(diffTicks(block, block)).toBeNull();
+    const { block: plainList } = firstBlock('- a\n- b\n');
+    expect(diffTicks(plainList, plainList)).toBeNull();
+  });
+
   it('walks nested items in pre-order', () => {
     const { base, next } = withChecked('- [ ] p\n  - [ ] c\n- [ ] q\n', 1, true);
     expect(diffTicks(base, next)).toEqual([false, true, false]);
@@ -109,29 +116,40 @@ describe('ticksOnlyText', () => {
   });
 });
 
+describe('ticksOnlyText (source and editor disagree)', () => {
+  it('returns null when the source has an item ticked that the editor started unticked', () => {
+    const { base, next } = withChecked('- [ ] a\n', 0, true);
+    expect(ticksOnlyText(next, base, '- [x] a\n')).toBeNull();
+  });
+});
+
 describe('rewriteTicks', () => {
   it('swaps only the marker bracket, not a bracket in the text', () => {
-    expect(rewriteTicks('- [ ] check that [x] renders\n', [true])).toBe('- [x] check that [x] renders\n');
+    expect(rewriteTicks('- [ ] check that [x] renders\n', [false], [true])).toBe('- [x] check that [x] renders\n');
   });
 
   it('unticks an uppercase X to a space', () => {
-    expect(rewriteTicks('+ [X] done\n', [false])).toBe('+ [ ] done\n');
+    expect(rewriteTicks('+ [X] done\n', [true], [false])).toBe('+ [ ] done\n');
   });
 
   it('leaves a still-checked X as X', () => {
-    expect(rewriteTicks('- [X] a\n- [ ] b\n', [true, true])).toBe('- [X] a\n- [x] b\n');
+    expect(rewriteTicks('- [X] a\n- [ ] b\n', [true, false], [true, true])).toBe('- [X] a\n- [x] b\n');
   });
 
   it('ignores task-like lines inside a fenced code block', () => {
     const src = '- [ ] has code\n\n  ```\n  - [ ] not a task\n  ```\n';
-    expect(rewriteTicks(src, [true])).toBe(src.replace('- [ ] has', '- [x] has'));
+    expect(rewriteTicks(src, [false], [true])).toBe(src.replace('- [ ] has', '- [x] has'));
   });
 
   it('handles a task list inside a blockquote', () => {
-    expect(rewriteTicks('> - [ ] quoted\n', [true])).toBe('> - [x] quoted\n');
+    expect(rewriteTicks('> - [ ] quoted\n', [false], [true])).toBe('> - [x] quoted\n');
+  });
+
+  it('returns null when an item in the source does not start with the value the editor started with', () => {
+    expect(rewriteTicks('- [ ] a\n- [x] b\n', [true, true], [true, false])).toBeNull();
   });
 
   it('returns null when the count of task items does not match', () => {
-    expect(rewriteTicks('- [ ] a\n', [true, false])).toBeNull();
+    expect(rewriteTicks('- [ ] a\n', [false, false], [true, false])).toBeNull();
   });
 });

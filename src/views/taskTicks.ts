@@ -29,11 +29,12 @@ function withBaseTicks(next: PMNode, baseChecks: unknown[]): PMNode {
 }
 
 /**
- * `next`'s task-item `checked` values in pre-order, provided `next` equals
- * `base` in everything but those values; otherwise null.
+ * `next`'s task-item `checked` values in pre-order, provided `base` has task
+ * items and `next` equals it in everything but those values; otherwise null.
  */
 export function diffTicks(base: PMNode, next: PMNode): boolean[] | null {
   const baseChecks = listItemChecks(base);
+  if (!baseChecks.some(isBool)) return null;
   if (baseChecks.length !== listItemChecks(next).length) return null;
   if (!withBaseTicks(next, baseChecks).eq(base)) return null;
   return listItemChecks(next).filter(isBool);
@@ -62,11 +63,18 @@ function taskItems(text: string): TaskItem[] {
   return items;
 }
 
-/** `baseText` with each task item's bracket set to match `checks`, or null if it cannot be done exactly. */
-export function rewriteTicks(baseText: string, checks: boolean[]): string | null {
-  // PM and mdast task items are matched by pre-order position; the reparse check below is the guard.
+/**
+ * `baseText` with each task item's bracket set to match `checks`, or null if it
+ * cannot be done exactly. `was` is the editor's checked values for the same
+ * items before the change, in pre-order.
+ */
+export function rewriteTicks(baseText: string, was: boolean[], checks: boolean[]): string | null {
+  // Source and editor items are paired by pre-order position. A pair that
+  // disagrees on the starting value is a misalignment, so nothing is written;
+  // a misalignment between items that happen to agree is not caught here.
   const items = taskItems(baseText);
-  if (items.length !== checks.length) return null;
+  if (items.length !== checks.length || was.length !== checks.length) return null;
+  if (items.some((item, i) => item.checked !== was[i])) return null;
   const chars = baseText.split('');
   for (let i = 0; i < items.length; i++) {
     if (items[i].checked === checks[i]) continue;
@@ -85,5 +93,5 @@ export function rewriteTicks(baseText: string, checks: boolean[]): string | null
 /** The block's source with only its task brackets changed, or null if anything else differs. */
 export function ticksOnlyText(block: PMNode, baseBlock: PMNode, baseText: string): string | null {
   const checks = diffTicks(baseBlock, block);
-  return checks === null ? null : rewriteTicks(baseText, checks);
+  return checks === null ? null : rewriteTicks(baseText, listItemChecks(baseBlock).filter(isBool), checks);
 }
