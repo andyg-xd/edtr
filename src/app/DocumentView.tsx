@@ -2,6 +2,7 @@ import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState,
 } from 'react';
 import type { Node as PMNode } from 'prosemirror-model';
+import type { Selection as PMSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import type { EditorView as CMEditorView } from '@codemirror/view';
 import { undo as cmUndo, redo as cmRedo } from '@codemirror/commands';
@@ -61,7 +62,7 @@ import { pmFocus } from '../writingmodes/pmFocus';
 import { codeFocus } from '../writingmodes/codeFocus';
 import { HOLD_RATIO } from '../writingmodes/constants';
 import type { TypewriterSurface, CountSurface, FocusSurface } from '../writingmodes/types';
-import { subscribePointerRelease } from '../writingmodes/pointerState';
+import { isPointerDown, subscribePointerRelease } from '../writingmodes/pointerState';
 import { codeCounts, pmCounts } from '../writingmodes/countSurfaces';
 import { useWordCount } from '../writingmodes/useWordCount';
 import type { WritingMode, WritingModes } from '../settings/writingModes';
@@ -599,9 +600,22 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
   // so a ribbon can re-render" — exactly the signal typewriter mode needs
   // too).
   const liveWrapRef = useRef(onLiveWrapChange); liveWrapRef.current = onLiveWrapChange;
+  // A caret that moved while a pointer was down, whose hold the drag guard
+  // held back for the release below. A press that moved nothing (a click on a
+  // checkbox) leaves it unset, so its release does not scroll.
+  const caretMovedInPressRef = useRef(false);
+  const lastLiveSelectionRef = useRef<PMSelection | null>(null);
   const handleLiveStateChange = useCallback((view: EditorView) => {
     bumpRibbon();
-    if (modes.typewriter) typewriter?.holdCaret(HOLD_RATIO);
+    // Only a transaction that moved the selection holds: one that leaves it
+    // where it was (a checkbox tick, a find highlight) must not scroll.
+    const selection = view.state.selection;
+    const moved = !lastLiveSelectionRef.current || !selection.eq(lastLiveSelectionRef.current);
+    lastLiveSelectionRef.current = selection;
+    if (modes.typewriter && moved) {
+      if (isPointerDown()) caretMovedInPressRef.current = true;
+      typewriter?.holdCaret(HOLD_RATIO);
+    }
     // Synchronous, so a wrap command's flip is reported before the window
     // re-sends the menu on the command's return.
     if (showLiveRef.current) liveWrapRef.current?.(liveWrapReport(view, session.format));
@@ -628,6 +642,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
   // signal rather than adding a second one.
   useEffect(() => {
     if (!typewriter || !modes.typewriter) return;
+    if (isPointerDown()) caretMovedInPressRef.current = true;
     typewriter.holdCaret(HOLD_RATIO);
   }, [typewriter, modes.typewriter, codeCursor]);
 
@@ -643,10 +658,15 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
   //
   // Held from the FINAL caret position, after the pointer is up. A release
   // that ends on a range selection still scrolls nothing, because the drivers'
-  // collapsed-selection guard rejects it.
+  // collapsed-selection guard rejects it. A press that never moved the caret
+  // holds nothing either: there was no hold to re-arm.
   useEffect(() => {
     if (!typewriter || !modes.typewriter) return;
-    return subscribePointerRelease(() => typewriter.holdCaret(HOLD_RATIO));
+    return subscribePointerRelease(() => {
+      if (!caretMovedInPressRef.current) return;
+      caretMovedInPressRef.current = false;
+      typewriter.holdCaret(HOLD_RATIO);
+    });
   }, [typewriter, modes.typewriter]);
 
   // Drive the enable/disable toggle only -- the decoration plugin derives
