@@ -404,7 +404,9 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
     const docChanged = d !== liveDocRef.current;
     liveDocRef.current = d;
     liveDirtyRef.current = dirtyIds;
-    setLiveHasEdits(dirtyIds.size > 0);
+    // Nothing marked yet the session differs: a save moved the file on and the
+    // editor is now back where it started, which the file no longer says.
+    setLiveHasEdits(dirtyIds.size > 0 || session.text !== liveBaselineRef.current);
     if (docChanged) { editedSinceFindRef.current = true; bumpFindEpoch(); }
     // Only an edit that marked something changed counts: an editor being
     // rebuilt after a whole-view undo must not clear the redo it just made.
@@ -412,13 +414,22 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
   }, [session]);
 
   const flushToSource = useCallback((): boolean => {
-    if (!liveDocRef.current || liveDirtyRef.current.size === 0) return true;
+    // The marks outlive the Live editor, so with Code view showing they are stale.
+    if (!liveDocRef.current || !showLiveRef.current) return true;
+    // The dirty marks compare against the text this editor started from, not
+    // the last save, so nothing marked means the screen is that text again.
+    if (liveDirtyRef.current.size === 0) {
+      if (session.text !== liveBaselineRef.current) session.setCurrentText(liveBaselineRef.current);
+      setLiveHasEdits(false);
+      return true;
+    }
     try {
       const newSource = session.format === 'html'
         ? htmlWriteBack(liveDocRef.current, liveBaselineRef.current, liveDirtyRef.current, liveBaselineDocRef.current ?? undefined)
         : writeBack(liveDocRef.current, liveBaselineRef.current, liveDirtyRef.current, detectFlavor(liveBaselineRef.current, 'markdown'), liveBaselineDocRef.current ?? undefined);
+      // The marks are not cleared here: a later flush that found none would
+      // put the baseline back over this text.
       session.setCurrentText(newSource);
-      liveDirtyRef.current = new Set();
       setLiveHasEdits(false);
       onError(null);
       return true;

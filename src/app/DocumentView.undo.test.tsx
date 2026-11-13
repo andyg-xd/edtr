@@ -39,6 +39,8 @@ interface Mounted {
   ref: React.RefObject<DocumentViewHandle | null>;
   onInfo: ReturnType<typeof vi.fn>;
   show: (doc: OpenDoc, key?: string) => Promise<void>;
+  /** The unsaved state the window was last told about. */
+  dirty: () => boolean;
 }
 
 function makeDoc(id: string, path: string, text: string, viewMode: ViewMode): OpenDoc {
@@ -54,16 +56,17 @@ async function setup(): Promise<Mounted> {
   root = createRoot(container);
   const ref = createRef<DocumentViewHandle>();
   const onInfo = vi.fn();
+  let dirty = false;
   const show = async (doc: OpenDoc, key = doc.id) => {
     await act(async () => root!.render(
       <DocumentView
         key={key} ref={ref} doc={doc} effectiveTheme="light" modes={MODES_OFF}
         onSetWritingMode={() => {}} onExport={() => {}}
-        onDirtyChange={() => {}} onLiveAvailableChange={() => {}} onError={() => {}} onInfo={onInfo}
+        onDirtyChange={(d) => { dirty = d; }} onLiveAvailableChange={() => {}} onError={() => {}} onInfo={onInfo}
       />,
     ));
   };
-  return { ref, onInfo, show };
+  return { ref, onInfo, show, dirty: () => dirty };
 }
 
 /** A Code<->Live toggle, as EditorWindow does it: flush Live first, then flip
@@ -325,3 +328,92 @@ describe('DocumentView — undo across the Code ↔ Live switch', () => {
   });
 });
 
+const boxes = () => Array.from(container!.querySelectorAll<HTMLInputElement>('input.task-checkbox'));
+const clickBox = (i: number) => act(async () => { boxes()[i].click(); });
+/** ⌘Z through the Live editor's keymap (jsdom is not a Mac, so Mod is Ctrl). */
+const keyUndo = () => act(async () => {
+  pmDom().dispatchEvent(new KeyboardEvent('keydown', { key: 'z', keyCode: 90, ctrlKey: true, bubbles: true, cancelable: true }));
+});
+/** ⌘S as EditorWindow does it: flush Live into the session, then mark it saved. */
+async function save(m: Mounted, doc: OpenDoc) {
+  expect(m.ref.current!.flushToSource()).toBe(true);
+  doc.session.markSaved();
+  await m.show(doc); // the window re-renders on save; the unsaved state is recomputed
+}
+
+describe('DocumentView — saving after Live returns to where the editor started', () => {
+  // The editor's dirty marks compare against the document as it was when the
+  // editor was built, not as it was last saved. Once a save has moved the file
+  // on, getting back to the starting point marks nothing, yet the file and the
+  // screen now disagree.
+  const TASKS = '* [ ] a\n* [X] b\n';
+
+  it('tick, save, untick, save leaves the original bytes, and the window is unsaved in between', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/t.md', TASKS, 'live');
+    await m.show(doc);
+    await clickBox(0);
+    await save(m, doc);
+    expect(doc.session.text).toBe('* [x] a\n* [X] b\n');
+    expect(m.dirty(), 'just saved').toBe(false);
+
+    await clickBox(0);
+    expect(boxes()[0].checked).toBe(false);
+    expect(m.dirty(), 'the box no longer matches the file').toBe(true);
+    await save(m, doc);
+    expect(doc.session.text).toBe(TASKS);
+  });
+
+  it('tick, save, ⌘Z, save leaves the original bytes, and the window is unsaved in between', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/t.md', TASKS, 'live');
+    await m.show(doc);
+    await clickBox(0);
+    await save(m, doc);
+    expect(m.dirty(), 'just saved').toBe(false);
+
+    await keyUndo();
+    expect(boxes()[0].checked).toBe(false);
+    expect(m.dirty(), 'the undo no longer matches the file').toBe(true);
+    await save(m, doc);
+    expect(doc.session.text).toBe(TASKS);
+  });
+
+  it('HTML Live: an edit saved and then changed back saves the original bytes', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/t.html', HTML, 'live');
+    await m.show(doc);
+    await replaceAllInLive(m, 'alpha', 'omega');
+    await save(m, doc);
+    expect(doc.session.text).toContain('omega');
+    expect(m.dirty(), 'just saved').toBe(false);
+
+    await replaceAllInLive(m, 'omega', 'alpha');
+    expect(m.dirty(), 'the text no longer matches the file').toBe(true);
+    await save(m, doc);
+    expect(doc.session.text).toBe(HTML);
+  });
+
+  it('a flush while Code view is showing leaves the Code edits alone', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/t.md', TASKS, 'live');
+    await m.show(doc);
+    await clickBox(0);
+    doc = await toggle(m, doc, 'code');
+    await typeInCode('typed in code\n');
+    const typed = doc.session.text;
+    expect(m.ref.current!.flushToSource()).toBe(true);
+    expect(doc.session.text).toBe(typed);
+  });
+
+  it('saving twice in a row keeps the edit', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/t.md', TASKS, 'live');
+    await m.show(doc);
+    await clickBox(0);
+    await save(m, doc);
+    await save(m, doc);
+    expect(doc.session.text).toBe('* [x] a\n* [X] b\n');
+    expect(m.dirty()).toBe(false);
+  });
+});
