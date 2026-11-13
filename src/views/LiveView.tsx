@@ -19,6 +19,8 @@ import { linkClickPlugin, type LinkHandlers } from '../links/linkClickPlugin';
 import { pmHistoryEdgePlugin } from '../undo/pmHistoryEdge';
 import { codeWrapPlugin } from '../codewrap/codeWrapPlugin';
 import { codeBlockView } from '../codewrap/codeBlockView';
+import { taskItemView } from './taskItemView';
+import { toggleTaskAtCaret } from '../commands/markdownTaskCommands';
 import type { HistoryEdge } from '../undo/historyEdge';
 
 interface LiveViewProps {
@@ -92,6 +94,7 @@ export function LiveView({
             'Mod-b': toggleStrong,
             'Mod-i': toggleEm,
             'Mod-k': linkShortcut,
+            'Mod-Enter': toggleTaskAtCaret,
             'Mod-z': undo,
             'Mod-y': redo,
             'Shift-Mod-z': redo,
@@ -115,7 +118,7 @@ export function LiveView({
     const view = new EditorView(host.current, {
       state: EditorState.create({ doc, schema: liveSchema, plugins }),
       editable: () => editable,
-      nodeViews: { codeBlock: codeBlockView },
+      nodeViews: { codeBlock: codeBlockView, listItem: taskItemView },
       handlePaste: (view, event) => {
         if (!docPath) return false;
         const items = event.clipboardData?.items;
