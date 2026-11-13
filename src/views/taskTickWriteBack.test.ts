@@ -6,6 +6,7 @@ import { writeBack } from './ViewSync';
 import { dirtyTrackingPlugin, getDirtyBlockIds } from './dirtyTracking';
 import { serializeBlock } from './markdownSerializer';
 import { detectFlavor } from '../doc/flavor';
+import { ticksOnlyText } from './taskTicks';
 
 const FIXTURE = [
   '# Smoke test',
@@ -85,7 +86,13 @@ describe('tick-only write-back', () => {
   it('ticking any single task item changes exactly one byte, at its bracket', () => {
     const was = taskPositions(load(FIXTURE).doc).map((t) => t.checked);
     for (let i = 0; i < ITEM_COUNT; i++) {
-      const saved = tickAndSave(FIXTURE, i);
+      const { doc, state } = load(FIXTURE);
+      const ticked = toggle(state, i);
+      const idx = ticked.doc.resolve(taskPositions(ticked.doc)[i].pos).index(0);
+      const baseBlock = doc.child(idx);
+      const baseSlice = FIXTURE.slice(baseBlock.attrs.srcFrom, baseBlock.attrs.srcTo);
+      expect(ticksOnlyText(ticked.doc.child(idx), baseBlock, baseSlice), `item ${i} surgical`).not.toBeNull();
+      const saved = save(FIXTURE, doc, ticked);
       const offsets = diffOffsets(FIXTURE, saved);
       expect(offsets, `item ${i}`).toHaveLength(1);
       expect(saved[offsets[0]], `item ${i}`).toBe(was[i] ? ' ' : 'x');
@@ -111,9 +118,8 @@ describe('tick-only write-back', () => {
   });
 
   it('unticking an uppercase [X] writes a space and leaves other X as X', () => {
-    const saved = tickAndSave(FIXTURE, 1);
-    expect(saved).toBe(FIXTURE.replace('* [X] Saves', '* [ ] Saves'));
-    expect(saved).toContain('+ [X] four-space child');
+    const saved = tickAndSave(FIXTURE, 9);
+    expect(saved).toBe(FIXTURE.replace('    + [X] four-space child', '    + [ ] four-space child'));
   });
 
   it('ticks in two different lists each change one byte', () => {
@@ -139,13 +145,16 @@ describe('tick-only write-back', () => {
     const ticked = toggle(state, 0);
     const { pos } = taskPositions(ticked.doc)[0];
     const item = ticked.doc.nodeAt(pos)!;
-    const textStart = pos + 3; // listItem > paragraph > first text char
+    const textStart = pos + 2; // listItem open, paragraph open: before the first text character
     expect(item.textContent.startsWith('Opens')).toBe(true);
     const edited = ticked.apply(ticked.tr.insertText('Z', textStart));
     const idx = edited.doc.resolve(pos).index(0);
     const block = edited.doc.child(idx);
+    const baseBlock = doc.child(idx);
     const saved = save(FIXTURE, doc, edited);
-    expect(saved).toContain(serializeBlock(block, detectFlavor(FIXTURE, 'markdown')));
+    const expected = serializeBlock(block, detectFlavor(FIXTURE, 'markdown'));
+    const delta = expected.length - (baseBlock.attrs.srcTo - baseBlock.attrs.srcFrom);
+    expect(saved.slice(baseBlock.attrs.srcFrom, baseBlock.attrs.srcTo + delta)).toBe(expected);
   });
 
   it('a CRLF file keeps every \\r\\n and changes one byte', () => {
