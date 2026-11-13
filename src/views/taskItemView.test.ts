@@ -86,6 +86,18 @@ describe('task item boxes in Markdown Live', () => {
     expect(e.defaultPrevented).toBe(true);
   });
 
+  it('⌘Z after a click unticks the box', async () => {
+    const { el, view } = await mount();
+    await act(async () => boxes(el)[0].click());
+    expect(items(view)[0]).toBe(true);
+    await act(async () => {
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', keyCode: 90, ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(items(view)[0]).toBe(false);
+    expect(boxes(el)[0].checked).toBe(false);
+    expect(getDirtyBlockIds(view.state).size).toBe(0);
+  });
+
   it('double-clicking a box nets to no change', async () => {
     const { el, view } = await mount();
     await act(async () => boxes(el)[0].click());

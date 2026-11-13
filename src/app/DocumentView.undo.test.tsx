@@ -341,6 +341,24 @@ async function save(m: Mounted, doc: OpenDoc) {
   await m.show(doc); // the window re-renders on save; the unsaved state is recomputed
 }
 
+describe('DocumentView — a checkbox tick across the Code ↔ Live switch', () => {
+  it('tick in Live, switch to Code, ⌘Z restores the bytes from before the tick', async () => {
+    const text = '- [ ] a\r\n- [X] b  \r\n';
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/t.md', text, 'live');
+    await m.show(doc);
+    await clickBox(0);
+    doc = await toggle(m, doc, 'code');
+    expect(cm().state.doc.toString()).toBe('- [x] a\r\n- [X] b  \r\n');
+
+    await act(async () => {
+      cm().contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', keyCode: 90, ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(doc.session.text).toBe(text);
+    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed in Live view.');
+  });
+});
+
 describe('DocumentView — saving after Live returns to where the editor started', () => {
   // The editor's dirty marks compare against the document as it was when the
   // editor was built, not as it was last saved. Once a save has moved the file
