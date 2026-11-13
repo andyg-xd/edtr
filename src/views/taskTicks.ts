@@ -1,17 +1,31 @@
-import { Mark } from 'prosemirror-model';
 import type { Node as PMNode } from 'prosemirror-model';
 import { parseMarkdownAst } from '../doc/parse';
 
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
-function sameAttrs(a: PMNode, b: PMNode): boolean {
-  const keys = new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)]);
-  for (const k of keys) {
-    if (a.attrs[k] === b.attrs[k]) continue;
-    if (a.type.name === 'listItem' && k === 'checked' && isBool(a.attrs[k]) && isBool(b.attrs[k])) continue;
-    return false;
-  }
-  return true;
+function listItemChecks(root: PMNode): unknown[] {
+  const out: unknown[] = [];
+  root.descendants((n) => {
+    if (n.type.name === 'listItem') out.push(n.attrs.checked);
+  });
+  return out;
+}
+
+/** `next` with each task item's `checked` replaced by `base`'s value at the same pre-order position. */
+function withBaseTicks(next: PMNode, baseChecks: unknown[]): PMNode {
+  let i = 0;
+  const walk = (n: PMNode): PMNode => {
+    if (n.isLeaf) return n;
+    let attrs = n.attrs;
+    if (n.type.name === 'listItem') {
+      const was = baseChecks[i++];
+      if (isBool(was) && isBool(n.attrs.checked)) attrs = { ...attrs, checked: was };
+    }
+    const kids: PMNode[] = [];
+    n.forEach((c) => kids.push(walk(c)));
+    return n.type.create(attrs, kids, n.marks);
+  };
+  return walk(next);
 }
 
 /**
@@ -19,21 +33,10 @@ function sameAttrs(a: PMNode, b: PMNode): boolean {
  * `base` in everything but those values; otherwise null.
  */
 export function diffTicks(base: PMNode, next: PMNode): boolean[] | null {
-  const checks: boolean[] = [];
-  const walk = (a: PMNode, b: PMNode): boolean => {
-    if (a.type !== b.type || a.childCount !== b.childCount) return false;
-    if (a.isText) {
-      if (a.text !== b.text || !Mark.sameSet(a.marks, b.marks)) return false;
-    } else if (!sameAttrs(a, b)) {
-      return false;
-    }
-    if (a.type.name === 'listItem' && isBool(b.attrs.checked)) checks.push(b.attrs.checked);
-    for (let i = 0; i < a.childCount; i++) {
-      if (!walk(a.child(i), b.child(i))) return false;
-    }
-    return true;
-  };
-  return walk(base, next) ? checks : null;
+  const baseChecks = listItemChecks(base);
+  if (baseChecks.length !== listItemChecks(next).length) return null;
+  if (!withBaseTicks(next, baseChecks).eq(base)) return null;
+  return listItemChecks(next).filter(isBool);
 }
 
 interface TaskItem {
@@ -61,6 +64,7 @@ function taskItems(text: string): TaskItem[] {
 
 /** `baseText` with each task item's bracket set to match `checks`, or null if it cannot be done exactly. */
 export function rewriteTicks(baseText: string, checks: boolean[]): string | null {
+  // PM and mdast task items are matched by pre-order position; the reparse check below is the guard.
   const items = taskItems(baseText);
   if (items.length !== checks.length) return null;
   const chars = baseText.split('');
