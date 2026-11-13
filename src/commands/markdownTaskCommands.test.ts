@@ -102,4 +102,14 @@ describe('undo', () => {
     expect(checkedOf(u.state.doc)).toEqual([false]);
     expect(u.state.doc.eq(s.doc)).toBe(true);
   });
+
+  it('quick ticks on neighbouring items are separate undo steps', () => {
+    // prosemirror-history groups adjacent changes made within 500 ms.
+    let s = stateOf('- [ ] a\n- [ ] b\n- [ ] c\n', true);
+    s = run(s, toggleTaskAt(itemPositions(s.doc)[0])).state;
+    s = run(s, toggleTaskAt(itemPositions(s.doc)[1])).state;
+    expect(checkedOf(s.doc)).toEqual([true, true, false]);
+    const u = run(s, undo);
+    expect(checkedOf(u.state.doc)).toEqual([true, false, false]);
+  });
 });

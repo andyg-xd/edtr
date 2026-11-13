@@ -1,11 +1,13 @@
 import type { Command } from 'prosemirror-state';
+import { closeHistory } from 'prosemirror-history';
 
 /** Flip the task item whose node starts at `pos`; false for a plain item. */
 export function toggleTaskAt(pos: number): Command {
   return (state, dispatch) => {
     const node = state.doc.nodeAt(pos);
     if (!node || node.type.name !== 'listItem' || node.attrs.checked === null) return false;
-    dispatch?.(state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: !node.attrs.checked }));
+    // Its own undo step: history would otherwise merge quick ticks on neighbouring items.
+    dispatch?.(closeHistory(state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: !node.attrs.checked })));
     return true;
   };
 }
