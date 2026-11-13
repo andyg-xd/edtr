@@ -5,6 +5,7 @@ import { buildLiveDoc, type LiveResult } from './liveModel';
 import { serializeBlock } from './markdownSerializer';
 import { serializeHtmlBlock } from './htmlSerializer';
 import { toLiveHtml } from './htmlModel';
+import { ticksOnlyText } from './taskTicks';
 
 /** Build the read-only Live document from source (or signal degrade). */
 export function toLive(source: string, docPath: string | null = null): LiveResult {
@@ -49,10 +50,11 @@ export function serializeDirty(
   };
 }
 
-type BaselineRef = { id: string; from: number; to: number; index: number };
+type BaselineRef = { id: string; from: number; to: number; index: number; node: PMNode };
 
 type ReconcileOpts = {
   serialize: (block: PMNode) => string;
+  rewriteDirty?: (block: PMNode, baseBlock: PMNode, baseText: string) => string | null;
   separator: string;
   buildBaseline: () => PMNode;
 };
@@ -80,6 +82,7 @@ function reconcile(
       from: b.attrs.srcFrom as number,
       to: b.attrs.srcTo as number,
       index,
+      node: b,
     });
   });
   const byId = new Map<string, BaselineRef>();
@@ -95,7 +98,11 @@ function reconcile(
     const id = block.attrs.blockId as string;
     const ref = byId.get(id) ?? null;
     const isDirty = dirty.has(id);
-    const text = ref && !isDirty ? baseline.slice(ref.from, ref.to) : opts.serialize(block);
+    const baseText = ref ? baseline.slice(ref.from, ref.to) : '';
+    const text =
+      ref && !isDirty
+        ? baseText
+        : (ref && opts.rewriteDirty?.(block, ref.node, baseText)) ?? opts.serialize(block);
     if (!first) {
       if (prev && ref && ref.index === prev.index + 1) {
         parts.push(baseline.slice(prev.to, ref.from)); // reuse exact baseline gap (no beautify)
@@ -125,6 +132,7 @@ export function writeBack(
     dirty,
     {
       serialize: (b) => serializeBlock(b, flavor),
+      rewriteDirty: ticksOnlyText,
       separator: '\n\n',
       buildBaseline: () => {
         const r = buildLiveDoc(baseline);
