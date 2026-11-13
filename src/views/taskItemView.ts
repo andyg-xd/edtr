@@ -2,7 +2,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import type { NodeView, NodeViewConstructor, ViewMutationRecord } from 'prosemirror-view';
 import { toggleTaskAt } from '../commands/markdownTaskCommands';
 
-const nameOf = (node: PMNode) => node.textContent.trim() || 'Task';
+const nameOf = (node: PMNode) => node.firstChild?.textContent.trim() || 'Task';
 
 /**
  * Markdown Live's list item. A plain item is the bare `<li>`; a task item is
@@ -35,13 +35,11 @@ export const taskItemView: NodeViewConstructor = (initial, view, getPos) => {
   box.setAttribute('aria-label', nameOf(node));
   // The caret stays where it was; a press on the box is not a click in the text.
   box.addEventListener('mousedown', (e) => e.preventDefault());
-  box.addEventListener('click', (e) => {
-    e.preventDefault();
-    if (!view.editable) return;
+  box.addEventListener('click', () => {
     const pos = getPos();
-    if (pos !== undefined) toggleTaskAt(pos)(view.state, view.dispatch);
-    // A cancelled click makes the browser put the box back after this handler returns.
-    queueMicrotask(() => { box.checked = node.attrs.checked === true; });
+    if (view.editable && pos !== undefined) toggleTaskAt(pos)(view.state, view.dispatch);
+    // The browser toggled the box itself; the editor's state wins.
+    box.checked = node.attrs.checked === true;
   });
 
   const body = document.createElement('div');

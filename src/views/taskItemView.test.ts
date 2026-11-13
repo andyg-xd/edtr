@@ -79,6 +79,13 @@ describe('task item boxes in Markdown Live', () => {
     expect(view.state.selection.from).toBe(pos);
   });
 
+  it('pressing the mouse on a box is cancelled so focus and caret stay put', async () => {
+    const { el } = await mount();
+    const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    boxes(el)[0].dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
   it('double-clicking a box nets to no change', async () => {
     const { el, view } = await mount();
     await act(async () => boxes(el)[0].click());
@@ -92,7 +99,12 @@ describe('task item boxes in Markdown Live', () => {
     expect(boxes(el)[0].getAttribute('aria-label')).toBe('first');
   });
 
-  it('a read-only view shows a disabled box that ignores clicks', async () => {
+  it('the name comes from the first block, not nested items', async () => {
+    const { el } = await mount('- [ ] buy\n  - [ ] milk\n');
+    expect(boxes(el)[0].getAttribute('aria-label')).toBe('buy');
+  });
+
+  it('a read-only view shows a disabled box (a disabled input ignores click, so the editable guard is defence in depth)', async () => {
     const { el, view } = await mount(SOURCE, false);
     const [first] = boxes(el);
     expect(first.disabled).toBe(true);

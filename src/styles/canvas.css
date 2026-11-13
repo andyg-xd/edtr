@@ -41,7 +41,7 @@
 /* Task-list item: checkbox and text on one line (the task body is a block div). */
 .live-view .task-item { list-style: none; display: flex; align-items: flex-start; gap: var(--space-3); }
 .live-view .task-item input { margin: 0; flex: none; }
-.task-item > .task-checkbox:not(:disabled) { cursor: pointer; }
+.live-view .task-item > .task-checkbox:not(:disabled) { cursor: pointer; }
 .live-view .task-body { flex: 1; }
 .live-view .task-body > p { margin: 0; }
 
