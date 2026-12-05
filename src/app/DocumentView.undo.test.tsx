@@ -3,6 +3,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act, createRef } from 'react';
 import { EditorView as CMEditorView } from '@codemirror/view';
+import type { EditorView as PMView } from 'prosemirror-view';
+import type { Node as PMNode } from 'prosemirror-model';
 import { DocumentView, type DocumentViewHandle } from './DocumentView';
 import { DocumentSession } from '../files/documentSession';
 import { formatForPath } from '../files/fileTypes';
@@ -12,6 +14,12 @@ import { MODES_OFF } from '../settings/writingModes';
 // Same jsdom accommodations as DocumentView.find.test.tsx, for the same reasons:
 // no Tauri webview, no Range.getClientRects, and no document.execCommand for
 // ProseMirror's Safari shadow-DOM path (jsdom claims to be Apple).
+// The Live editor is captured so a test can edit it directly.
+const spy = vi.hoisted(() => ({ pm: null as unknown }));
+vi.mock('../find/pmSurface', async (orig) => {
+  const actual = await orig<typeof import('../find/pmSurface')>();
+  return { ...actual, pmSurface: (view: PMView) => { spy.pm = view; return actual.pmSurface(view); } };
+});
 vi.mock('@tauri-apps/api/webview', () => ({
   getCurrentWebview: () => ({ onDragDropEvent: () => new Promise<() => void>(() => {}) }),
 }));
@@ -433,5 +441,75 @@ describe('DocumentView — saving after Live returns to where the editor started
     await save(m, doc);
     expect(doc.session.text).toBe('* [x] a\n* [X] b\n');
     expect(m.dirty()).toBe(false);
+  });
+});
+
+/** Deletes one whole top-level block, the way selecting a rule and pressing
+ * Delete does: nothing left on screen is changed, so nothing is marked. */
+async function deleteBlock(pick: (n: PMNode) => boolean) {
+  await act(async () => {
+    const v = spy.pm as PMView;
+    let from = -1;
+    let size = 0;
+    v.state.doc.forEach((n, offset) => { if (from < 0 && pick(n)) { from = offset; size = n.nodeSize; } });
+    expect(from, 'the block to delete').toBeGreaterThanOrEqual(0);
+    v.dispatch(v.state.tr.delete(from, from + size));
+  });
+}
+const isRule = (n: PMNode) => n.isLeaf;
+
+describe('DocumentView — a whole block deleted on its own reaches the file', () => {
+  const RULED = '* [ ] a\n\n---\n\nend\n';
+
+  it('Markdown: deleting a rule and saving drops it from the file', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/r.md', RULED, 'live');
+    await m.show(doc);
+    await deleteBlock(isRule);
+    await save(m, doc);
+    expect(doc.session.text).not.toContain('---');
+    expect(doc.session.text).toMatch(/^\* \[ \] a\n/);
+    expect(doc.session.text).toMatch(/end\n$/);
+  });
+
+  it('HTML: deleting a paragraph and saving drops it from the file', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/r.html', HTML, 'live');
+    await m.show(doc);
+    await deleteBlock((n) => n.textContent === 'second');
+    expect(m.dirty(), 'deleted, not saved').toBe(true);
+    await save(m, doc);
+    expect(doc.session.text).not.toContain('second');
+    expect(doc.session.text).toContain('<p>alpha   text</p>');
+    expect(doc.session.text).toContain('<style>  p { color: red }  </style>');
+  });
+
+  it('the window shows unsaved after the deletion, until it is saved or undone', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/r.md', RULED, 'live');
+    await m.show(doc);
+    await deleteBlock(isRule);
+    expect(m.dirty(), 'deleted, not saved').toBe(true);
+    await keyUndo();
+    expect(m.dirty(), 'the deletion undone').toBe(false);
+
+    await deleteBlock(isRule);
+    await save(m, doc);
+    expect(m.dirty(), 'saved').toBe(false);
+  });
+
+  it('delete a rule and tick, save, untick, save: the rule stays deleted', async () => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/r.md', RULED, 'live');
+    await m.show(doc);
+    await deleteBlock(isRule);
+    await clickBox(0);
+    await save(m, doc);
+    expect(doc.session.text).not.toContain('---');
+
+    await clickBox(0);
+    await save(m, doc);
+    expect(doc.session.text).not.toContain('---');
+    expect(doc.session.text).toMatch(/^\* \[ \] a\n/);
   });
 });
