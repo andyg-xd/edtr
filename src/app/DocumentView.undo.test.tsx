@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { act, createRef } from 'react';
 import { EditorView as CMEditorView } from '@codemirror/view';
 import type { EditorView as PMView } from 'prosemirror-view';
+import { TextSelection } from 'prosemirror-state';
 import type { Node as PMNode } from 'prosemirror-model';
 import { DocumentView, type DocumentViewHandle } from './DocumentView';
 import { DocumentSession } from '../files/documentSession';
@@ -496,6 +497,23 @@ describe('DocumentView — a whole block deleted on its own reaches the file', (
     await deleteBlock(isRule);
     await save(m, doc);
     expect(m.dirty(), 'saved').toBe(false);
+  });
+
+  it.each([
+    { label: 'a deletion', edit: () => deleteBlock((n) => n.textContent === 'second') },
+    { label: 'a text edit', edit: (m: Mounted) => replaceAllInLive(m, 'alpha', 'omega') },
+  ])('HTML: after saving $label, moving the caret leaves the window saved', async ({ edit }) => {
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/r.html', HTML, 'live');
+    await m.show(doc);
+    await edit(m);
+    await save(m, doc);
+    expect(m.dirty(), 'saved').toBe(false);
+    await act(async () => {
+      const v = spy.pm as PMView;
+      v.dispatch(v.state.tr.setSelection(TextSelection.atStart(v.state.doc)));
+    });
+    expect(m.dirty(), 'only the caret moved').toBe(false);
   });
 
   it('delete a rule and tick, save, untick, save: the rule stays deleted', async () => {

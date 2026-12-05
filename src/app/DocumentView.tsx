@@ -405,14 +405,18 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
     const docChanged = d !== liveDocRef.current;
     liveDocRef.current = d;
     liveDirtyRef.current = dirtyIds;
-    // Nothing marked yet the session differs: a save moved the file on and the
-    // editor is now back where it started, which the file no longer says.
-    // Fewer blocks than at the start: a whole block was deleted, which marks
-    // nothing (only blocks still present can be marked).
-    setLiveHasEdits(dirtyIds.size > 0
-      || session.text !== liveBaselineRef.current
-      || (liveBaselineDocRef.current !== null && d.childCount !== liveBaselineDocRef.current.childCount));
-    if (docChanged) { editedSinceFindRef.current = true; bumpFindEpoch(); }
+    if (docChanged) {
+      // Nothing marked yet the session differs: a save moved the file on and the
+      // editor is now back where it started, which the file no longer says.
+      // Fewer blocks than at the start: a whole block was deleted, which marks
+      // nothing (only blocks still present can be marked). Only an edit can
+      // change any of this; HtmlLiveView also reports caret moves.
+      setLiveHasEdits(dirtyIds.size > 0
+        || session.text !== liveBaselineRef.current
+        || (liveBaselineDocRef.current !== null && d.childCount !== liveBaselineDocRef.current.childCount));
+      editedSinceFindRef.current = true;
+      bumpFindEpoch();
+    }
     // Only an edit that marked something changed counts: an editor being
     // rebuilt after a whole-view undo must not clear the redo it just made.
     if (docChanged && dirtyIds.size > 0) session.history.noteEdit();
