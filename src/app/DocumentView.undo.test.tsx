@@ -634,6 +634,51 @@ describe.each([
   });
 });
 
+describe('DocumentView — find closed in the other view leaves nothing highlighted on return', () => {
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 250)); });
+  async function search(m: Mounted, term: string) {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => { m.ref.current!.openFind(); });
+    await act(async () => {
+      const el = container!.querySelector<HTMLInputElement>('.find-input')!;
+      setter.call(el, term);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await settle();
+  }
+  const closeFind = () => act(async () => { container!.querySelector<HTMLButtonElement>('.find-close')!.click(); });
+  const liveMarks = () => pmDom().querySelectorAll('edtr-mark').length;
+  const codeMarks = () => container!.querySelectorAll('.cm-editor .cm-edtr-find, .cm-editor .cm-edtr-find-current').length;
+
+  it('Live: search, switch to Code, close find, switch back with no change', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/f.md', MD, 'live');
+    await m.show(doc);
+    await search(m, 'alpha');
+    expect(liveMarks(), 'highlighted before leaving').toBeGreaterThan(0);
+    doc = await toggle(m, doc, 'code');
+    await settle();
+    await closeFind();
+    doc = await toggle(m, doc, 'live');
+    await settle();
+    expect(liveMarks()).toBe(0);
+  });
+
+  it('Code: search, switch to Live, close find, switch back with no change', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/f.md', MD, 'code');
+    await m.show(doc);
+    await search(m, 'alpha');
+    expect(codeMarks(), 'highlighted before leaving').toBeGreaterThan(0);
+    doc = await toggle(m, doc, 'live');
+    await settle();
+    await closeFind();
+    doc = await toggle(m, doc, 'code');
+    await settle();
+    expect(codeMarks()).toBe(0);
+  });
+});
+
 describe('DocumentView — when a round trip must start the editor afresh', () => {
   it('Code → Live → Code with no change keeps Code view\'s own undo steps', async () => {
     const m = await setup();

@@ -785,11 +785,14 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
     // the debounced recompute lands. Highlighting those against the current
     // surface/version is the same class of bug as the reveal() crash below,
     // just silent instead of throwing.
-    if (!surface || !findFresh) return;
-    // Clearing is guaranteed by `clear()` emptying `matches` in the same render
-    // that closes the bar -- no separate close branch is needed, and one would
-    // be redundant. The user-visible guarantee is covered by the
-    // 'closes on Escape and clears its highlights' test.
+    if (!surface) return;
+    // Closing the bar clears the surface showing at the time. An editor resumed
+    // after a round trip brings back the highlights it was left with, and find
+    // closed in the other view never reached it, so a closed bar clears
+    // whichever surface is showing. Clearing needs no positions, so it is safe
+    // even where the matches are stale.
+    if (!findOpen) { surface.highlight([], -1); return; }
+    if (!findFresh) return;
     surface.highlight(find.matches, find.current);
     // FALSE POSITIVE, suppressed knowingly. `find` is useState, not a ref
     // (`:149`), so these field deps are real and do re-render. The rule
@@ -799,7 +802,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
     // comment above forbids. Renaming the field would make the rule truthful;
     // logged as debt rather than churning the crash-prone find code today.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surface, findFresh, find.matches, find.current]);
+  }, [surface, findOpen, findFresh, find.matches, find.current]);
 
   // Reveal the current match — incremental search scrolls to it as the user types.
   useEffect(() => {
