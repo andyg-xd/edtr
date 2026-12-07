@@ -65,6 +65,15 @@ const FIND_HIGHLIGHT_CSS =
     + 'background:var(--find-current-bg);color:var(--find-current-fg)!important}';
 
 /**
+ * The outline on a block selected whole (a rule, a picture). `canvas.css`
+ * cannot reach inside the shadow root, and a file that styles its own
+ * `outline` would otherwise hide the selection, hence `!important`. Only the
+ * outline: the file's own `<hr>` keeps the look the file gives it.
+ */
+const SELECTED_NODE_CSS =
+  '.ProseMirror-selectednode{outline:2px solid var(--accent)!important;outline-offset:2px!important}';
+
+/**
  * Focus-mode dimming for the shadow render (6c-ii). `canvas.css` cannot reach
  * inside a shadow root, so the same two rules live here too, beside the
  * `edtr-mark` backstop above — they are the same defence against the same
@@ -327,6 +336,11 @@ export function HtmlLiveView({
     findStyle.setAttribute('data-edtr-find', '');
     findStyle.textContent = FIND_HIGHLIGHT_CSS;
     shadow.appendChild(findStyle);
+
+    const selectedStyle = document.createElement('style');
+    selectedStyle.setAttribute('data-edtr-selected', '');
+    selectedStyle.textContent = SELECTED_NODE_CSS;
+    shadow.appendChild(selectedStyle);
 
     // Focus-mode dimming. Same reasoning as findStyle above — appended after
     // the file's own <style> is not the defence (see FOCUS_DIM_CSS), but it's

@@ -167,6 +167,22 @@ describe('HtmlLiveView', () => {
       expect(css).toContain(`${decl}!important`);
     }
   });
+
+  it('injects a selected-block outline AFTER the file style, which the file cannot turn off', async () => {
+    // canvas.css cannot cross the shadow boundary, and without this a rule or a
+    // picture selected whole looks exactly like one that is not.
+    const res = toLiveHtml('<html><body><p>hi</p><hr></body></html>');
+    if (!res.ok) throw new Error('expected ok');
+    const c = await render(<HtmlLiveView doc={res.doc} styleText="hr { outline: none }" />);
+    const shadow = (c.querySelector('.html-live-view') as HTMLElement).shadowRoot!;
+    const styles = Array.from(shadow.querySelectorAll('style'));
+    const selIndex = styles.findIndex((s) => s.hasAttribute('data-edtr-selected'));
+    const fileIndex = styles.findIndex((s) => (s.textContent ?? '').includes('outline: none'));
+    expect(selIndex).toBeGreaterThan(fileIndex);
+    const css = styles[selIndex].textContent ?? '';
+    expect(css).toContain('.ProseMirror-selectednode');
+    expect(css).toMatch(/outline:[^;}]*var\(--accent\)!important/);
+  });
 });
 
 type MountedRoot = { container: HTMLDivElement; root: ReturnType<typeof createRoot> };

@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { act, createRef } from 'react';
 import { EditorView as CMEditorView } from '@codemirror/view';
 import type { EditorView as PMView } from 'prosemirror-view';
-import { TextSelection } from 'prosemirror-state';
+import { TextSelection, NodeSelection } from 'prosemirror-state';
+import { deleteSelection } from 'prosemirror-commands';
 import { closeHistory } from 'prosemirror-history';
 import { isolateHistory } from '@codemirror/commands';
 import type { Node as PMNode } from 'prosemirror-model';
@@ -516,6 +517,27 @@ describe('DocumentView — a whole block deleted on its own reaches the file', (
       v.dispatch(v.state.tr.setSelection(TextSelection.atStart(v.state.doc)));
     });
     expect(m.dirty(), 'only the caret moved').toBe(false);
+  });
+
+  it('a rule selected whole and deleted (Delete key) reaches the file, and is undone by ⌘Z', async () => {
+    const RULES = '# Rule test\n\nA paragraph above the rule.\n\n---\n\nA paragraph below the rule.\n\n---\n\nA second rule above.\n';
+    const m = await setup();
+    const doc = makeDoc('d', '/tmp/rules.md', RULES, 'live');
+    await m.show(doc);
+    await act(async () => {
+      const v = spy.pm as PMView;
+      let at = -1;
+      v.state.doc.forEach((n, offset) => { if (at < 0 && isRule(n)) at = offset; });
+      v.dispatch(v.state.tr.setSelection(NodeSelection.create(v.state.doc, at)));
+      deleteSelection(v.state, v.dispatch);
+    });
+    expect(m.dirty(), 'deleted, not saved').toBe(true);
+    expect(m.ref.current!.flushToSource()).toBe(true);
+    expect(doc.session.text).toBe('# Rule test\n\nA paragraph above the rule.\n\nA paragraph below the rule.\n\n---\n\nA second rule above.\n');
+
+    await keyUndo();
+    expect(m.ref.current!.flushToSource()).toBe(true);
+    expect(doc.session.text).toBe(RULES);
   });
 
   it('delete a rule and tick, save, untick, save: the rule stays deleted', async () => {

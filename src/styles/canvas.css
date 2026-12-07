@@ -61,6 +61,15 @@
 }
 .live-view .task-item > .task-checkbox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .live-view .task-item > .task-checkbox:disabled { border-color: var(--fg-disabled); cursor: default; }
+
+/* A horizontal rule: the element is a full line tall so it can be clicked, and
+   draws its 1px line through the middle. A block selected whole (a rule, a
+   picture) otherwise looks exactly like one that is not. */
+.live-view hr {
+  border: 0; height: 1.25em; margin: var(--space-4) 0;
+  background: linear-gradient(var(--border-strong), var(--border-strong)) center / 100% 1px no-repeat;
+}
+.live-view .ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 .live-view .task-body { flex: 1; }
 .live-view .task-body > p { margin: 0; }
 
