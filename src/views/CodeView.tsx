@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { EditorState } from '@codemirror/state';
+import { EditorState, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { buildCodeViewExtensions, themeCompartment, themeExtensionFor, wrapCompartment, wrapExtensionFor } from './codeViewExtensions';
 import type { EditorFormat } from '../files/fileTypes';
@@ -11,6 +11,14 @@ import type { HistoryEdge } from '../undo/historyEdge';
 
 interface CodeViewProps {
   initialText: string;
+  /**
+   * Carry on from an earlier editor's state instead of building one from
+   * `initialText` (which is then ignored): its undo history comes with it, its
+   * extensions are replaced by this mount's. Mount-only.
+   */
+  resumeFrom?: EditorState;
+  /** Hands over the editor's final state as it is torn down, so it can be resumed. */
+  onLeave?: (state: EditorState) => void;
   format: EditorFormat;
   effectiveTheme: EffectiveTheme;
   /** Soft-wrap long lines. Display only; defaults to the app default (on). */
@@ -42,6 +50,7 @@ interface CodeViewProps {
  */
 export function CodeView({
   initialText, format, effectiveTheme, wrapLines = true, onChange, onCursorChange, onViewReady, onLinkOpen, onLinkHover, canOpenLink, onHistoryEdge,
+  resumeFrom, onLeave,
 }: CodeViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -69,27 +78,33 @@ export function CodeView({
       const line = state.doc.lineAt(pos);
       onCursorChangeRef.current(line.number, pos - line.from + 1);
     };
-    const view = new EditorView({
-      parent: host.current,
-      state: EditorState.create({
-        doc: initialText,
-        extensions: [
-          ...buildCodeViewExtensions(format, themeRef.current, wrapRef.current),
-          // ⌘-click follows a link; everywhere else it still adds a cursor.
-          codeLinkExtension(() => linkHandlers.current),
-          // ⌘Z past the start of this view steps back across a view switch.
-          codeHistoryEdge(() => historyEdgeRef.current),
-          EditorView.updateListener.of((u) => {
-            if (u.docChanged) onChangeRef.current(u.state.doc.toString());
-            if (u.docChanged || u.selectionSet) reportCursor(u.state);
-          }),
-        ],
+    const extensions = [
+      ...buildCodeViewExtensions(format, themeRef.current, wrapRef.current),
+      // ⌘-click follows a link; everywhere else it still adds a cursor.
+      codeLinkExtension(() => linkHandlers.current),
+      // ⌘Z past the start of this view steps back across a view switch.
+      codeHistoryEdge(() => historyEdgeRef.current),
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) onChangeRef.current(u.state.doc.toString());
+        if (u.docChanged || u.selectionSet) reportCursor(u.state);
       }),
-    });
+    ];
+    // A root reconfigure keeps state fields (history) but also what the
+    // compartments held. The effects below would correct theme and wrap, but
+    // only after the first paint; setting them here avoids a stale frame.
+    const state = resumeFrom
+      ? resumeFrom.update({ effects: [
+          StateEffect.reconfigure.of(extensions),
+          themeCompartment.reconfigure(themeExtensionFor(themeRef.current)),
+          wrapCompartment.reconfigure(wrapExtensionFor(wrapRef.current)),
+        ] }).state
+      : EditorState.create({ doc: initialText, extensions });
+    const view = new EditorView({ parent: host.current, state });
     viewRef.current = view;
     reportCursor(view.state); // initial caret position (Ln 1, Col 1 on a fresh doc)
     onViewReadyRef.current?.(view);
     return () => {
+      onLeave?.(view.state);
       onViewReadyRef.current?.(null);
       view.destroy();
       viewRef.current = null;

@@ -38,11 +38,24 @@ export class DocHistory {
     return this._epoch;
   }
 
-  /** A view session is over; record it if it changed anything. */
-  endSession(start: string, end: string, label: string, epoch: number): void {
-    if (start === end || epoch !== this._epoch) return;
-    this.past.push({ text: start, label });
+  /** A view session is over; record it if it changed anything. Returns the
+   * step recorded, so the session can be reopened, or null. */
+  endSession(start: string, end: string, label: string, epoch: number): HistoryStep | null {
+    if (start === end || epoch !== this._epoch) return null;
+    const step = { text: start, label };
+    this.past.push(step);
     if (this.past.length > DOC_HISTORY_LIMIT) this.past.shift();
+    return step;
+  }
+
+  /** The view session that recorded `step` carries on after all. Only the very
+   * step object on top counts: anything that moved the stack since means the
+   * session cannot be continued. Null (it recorded nothing) always succeeds. */
+  reopen(step: HistoryStep | null): boolean {
+    if (step === null) return true;
+    if (this.past[this.past.length - 1] !== step) return false;
+    this.past.pop();
+    return true;
   }
 
   /** A real edit. Called on the first change, not at session end, so a redo

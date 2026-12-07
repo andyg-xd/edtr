@@ -2,12 +2,14 @@ import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState,
 } from 'react';
 import type { Node as PMNode } from 'prosemirror-model';
-import type { Selection as PMSelection } from 'prosemirror-state';
+import type { Selection as PMSelection, EditorState as PMEditorState } from 'prosemirror-state';
+import type { EditorState as CMEditorState } from '@codemirror/state';
 import type { EditorView } from 'prosemirror-view';
 import type { EditorView as CMEditorView } from '@codemirror/view';
 import { undo as cmUndo, redo as cmRedo } from '@codemirror/commands';
 import { undo as pmUndo, redo as pmRedo } from 'prosemirror-history';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { canResume, type LeftView, type ViewKind } from '../undo/viewResume';
 import { CodeView } from '../views/CodeView';
 import { LiveView } from '../views/LiveView';
 import { toLiveHtml, type HtmlLiveResult } from '../views/htmlModel';
@@ -300,15 +302,40 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
   const dirty = session.isDirty() || liveHasEdits;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
+  // The last session of each view, as its editor was torn down. Coming back to
+  // a view with nothing changed in between carries on from it (history
+  // included) instead of rebuilding; see `canResume`. Decided once per entry,
+  // during render, so the editor's `resumeFrom` and the refs below agree.
+  const leftRef = useRef<Record<ViewKind, LeftView<unknown> | null>>({ live: null, code: null });
+  const entering: ViewKind = showLive ? 'live' : 'code';
+  const resume = useMemo(
+    () => {
+      const left = leftRef.current[entering];
+      return canResume(left, entering, { text: session.text, epoch: session.history.epoch, restoreGen }) ? left : null;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showLive, restoreGen],
+  );
+
   // Capture the baseline source on enter-Live. (No openCount dep: the component
   // remounts per doc.id, so a file switch already gives a fresh baseline.)
   useEffect(() => {
     const active = session.format === 'html' ? liveHtml : session.format === 'markdown' ? live : null;
     if (showLive && active && active.ok) {
-      liveBaselineRef.current = session.text;
-      liveBaselineDocRef.current = active.doc;
-      liveDocRef.current = active.doc;
-      liveDirtyRef.current = new Set();
+      if (resume?.live) {
+        // Carrying on: the dirty marks are relative to the old baseline.
+        liveBaselineRef.current = resume.live.baselineText;
+        liveBaselineDocRef.current = resume.live.baselineDoc;
+        liveDocRef.current = (resume.state as PMEditorState).doc;
+        liveDirtyRef.current = resume.live.dirty;
+      } else {
+        liveBaselineRef.current = session.text;
+        liveBaselineDocRef.current = active.doc;
+        liveDocRef.current = active.doc;
+        liveDirtyRef.current = new Set();
+      }
+      // Either way the edits so far are already in the session text, so the
+      // unsaved state comes from the session.
       setLiveHasEdits(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -319,14 +346,42 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
   // which flush first), record it for undo across the switch. A whole-view step
   // clears the ref first, because the step is not an edit to record.
   const viewStartRef = useRef<{ text: string; epoch: number } | null>(null);
+  // A leaving session's record comes in two halves, from two cleanups React
+  // does not promise to order: the editor's state (its `onLeave`) and the facts
+  // below. Each half is stamped with the session it belongs to, so the two
+  // that meet are always the same session's.
+  const sessionTokenRef = useRef<object>({});
+  const leavingRef = useRef<{ token: object; state?: unknown; meta?: Omit<LeftView<unknown>, 'state'> | null } | null>(null);
+  const recordLeave = useCallback((part: { state: unknown } | { meta: Omit<LeftView<unknown>, 'state'> | null }) => {
+    const token = sessionTokenRef.current;
+    if (leavingRef.current?.token !== token) leavingRef.current = { token };
+    const l = Object.assign(leavingRef.current, part);
+    if (l.state === undefined || l.meta === undefined) return;
+    if (l.meta) leftRef.current[l.meta.kind] = { ...l.meta, state: l.state };
+    leavingRef.current = null;
+  }, []);
+  const handleEditorLeave = useCallback((state: unknown) => recordLeave({ state }), [recordLeave]);
   useEffect(() => {
+    const kind: ViewKind = showLive ? 'live' : 'code';
     const label = showLive ? 'Live' : 'Code';
-    viewStartRef.current = { text: session.text, epoch: session.history.epoch };
+    sessionTokenRef.current = {};
+    const resumed = resume !== null && session.history.reopen(resume.step);
+    viewStartRef.current = { text: resumed ? resume.startText : session.text, epoch: session.history.epoch };
+    leftRef.current[kind] = null;
     return () => {
       const start = viewStartRef.current;
-      if (start) session.history.endSession(start.text, session.text, label, start.epoch);
+      // No start: a whole-view step ended this session, which is not resumable.
+      // A different epoch: a reload happened during it.
+      if (!start || start.epoch !== session.history.epoch) { recordLeave({ meta: null }); return; }
+      const step = session.history.endSession(start.text, session.text, label, start.epoch);
+      recordLeave({ meta: {
+        kind, startText: start.text, endText: session.text, epoch: start.epoch, restoreGen, step,
+        live: kind === 'live'
+          ? { baselineText: liveBaselineRef.current, baselineDoc: liveBaselineDocRef.current, dirty: liveDirtyRef.current }
+          : undefined,
+      } });
     };
-  }, [showLive, restoreGen, session]);
+  }, [showLive, restoreGen, session, resume, recordLeave]);
 
   // A newly built editor takes the keyboard when nothing else has it. Removing
   // the focused editor (a Code<->Live switch, a whole-view undo) drops focus to
@@ -352,8 +407,8 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
     bumpFindEpoch();
     bumpRestore();
     onInfo(direction === 'undo'
-      ? `Undid everything you changed in ${step.label} view.`
-      : `Redid your changes from ${step.label} view.`);
+      ? `Undid everything you changed the last time you were in ${step.label} view.`
+      : `Redid your changes from the last time you were in ${step.label} view.`);
     return true;
   }, [session, onInfo]);
 
@@ -1096,6 +1151,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
           key={`htmllive-${doc.id}-${restoreGen}`}
           doc={liveHtml.doc} styleText={liveHtml.styleText} bodyAttrs={liveHtml.bodyAttrs} rootAttrs={liveHtml.rootAttrs}
           editable docPath={session.path ?? null}
+          resumeFrom={resume?.state as PMEditorState | undefined} onLeave={handleEditorLeave}
           onEdit={handleLiveEdit} onViewReady={setLiveView} onStateChange={handleLiveStateChange} onLinkShortcut={bumpLinkRequest} onLinkOpen={handleLinkOpen} onHistoryEdge={handleHistoryEdge} onLinkHover={setHoveredLink} canOpenLink={canOpenLink} onError={onError}
         />
         <StatusBar format={session.format} line={pos?.line} column={pos?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} />
@@ -1122,6 +1178,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
         <LiveView
           key={`live-${doc.id}-${restoreGen}`}
           doc={live.doc} editable
+          resumeFrom={resume?.state as PMEditorState | undefined} onLeave={handleEditorLeave}
           onEdit={handleLiveEdit} onViewReady={setLiveView} onStateChange={handleLiveStateChange} onLinkShortcut={bumpLinkRequest} onLinkOpen={handleLinkOpen} onHistoryEdge={handleHistoryEdge} onLinkHover={setHoveredLink} canOpenLink={canOpenLink} docPath={session.path ?? null} onError={onError}
         />
         <StatusBar format={session.format} line={pos?.line} column={pos?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} />
@@ -1135,6 +1192,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
       {replaceGuard}
       <CodeView
         key={`code-${doc.id}-${restoreGen}`} initialText={session.text} format={session.format} effectiveTheme={effectiveTheme}
+        resumeFrom={resume?.state as CMEditorState | undefined} onLeave={handleEditorLeave}
         wrapLines={codeWrap}
         onChange={handleChange} onViewReady={setCodeView}
         onCursorChange={(line, column) => setCodeCursor({ line, column })}

@@ -5,6 +5,8 @@ import { act, createRef } from 'react';
 import { EditorView as CMEditorView } from '@codemirror/view';
 import type { EditorView as PMView } from 'prosemirror-view';
 import { TextSelection } from 'prosemirror-state';
+import { closeHistory } from 'prosemirror-history';
+import { isolateHistory } from '@codemirror/commands';
 import type { Node as PMNode } from 'prosemirror-model';
 import { DocumentView, type DocumentViewHandle } from './DocumentView';
 import { DocumentSession } from '../files/documentSession';
@@ -47,7 +49,7 @@ const HTML = '<!doctype html>\n<html>\n  <head><style>  p { color: red }  </styl
 interface Mounted {
   ref: React.RefObject<DocumentViewHandle | null>;
   onInfo: ReturnType<typeof vi.fn>;
-  show: (doc: OpenDoc, key?: string) => Promise<void>;
+  show: (doc: OpenDoc, key?: string, theme?: 'light' | 'dark') => Promise<void>;
   /** The unsaved state the window was last told about. */
   dirty: () => boolean;
 }
@@ -66,10 +68,10 @@ async function setup(): Promise<Mounted> {
   const ref = createRef<DocumentViewHandle>();
   const onInfo = vi.fn();
   let dirty = false;
-  const show = async (doc: OpenDoc, key = doc.id) => {
+  const show = async (doc: OpenDoc, key = doc.id, theme: 'light' | 'dark' = 'light') => {
     await act(async () => root!.render(
       <DocumentView
-        key={key} ref={ref} doc={doc} effectiveTheme="light" modes={MODES_OFF}
+        key={key} ref={ref} doc={doc} effectiveTheme={theme} modes={MODES_OFF}
         onSetWritingMode={() => {}} onExport={() => {}}
         onDirtyChange={(d) => { dirty = d; }} onLiveAvailableChange={() => {}} onError={() => {}} onInfo={onInfo}
       />,
@@ -138,11 +140,11 @@ describe('DocumentView — undo across the Code ↔ Live switch', () => {
     doc = await toggle(m, doc, 'live');
     await undoIn('live');
     expect(doc.session.text).toBe(MD);
-    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed in Code view.');
+    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed the last time you were in Code view.');
 
     await redoIn('live');
     expect(doc.session.text).toBe(edited);
-    expect(m.onInfo).toHaveBeenLastCalledWith('Redid your changes from Code view.');
+    expect(m.onInfo).toHaveBeenLastCalledWith('Redid your changes from the last time you were in Code view.');
   });
 
   it.each([
@@ -158,7 +160,7 @@ describe('DocumentView — undo across the Code ↔ Live switch', () => {
 
     await undoIn('code');
     expect(doc.session.text).toBe(text);
-    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed in Live view.');
+    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed the last time you were in Live view.');
   });
 
   it("uses the editor's own steps before stepping back across the switch", async () => {
@@ -364,7 +366,7 @@ describe('DocumentView — a checkbox tick across the Code ↔ Live switch', () 
       cm().contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', keyCode: 90, ctrlKey: true, bubbles: true, cancelable: true }));
     });
     expect(doc.session.text).toBe(text);
-    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed in Live view.');
+    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed the last time you were in Live view.');
   });
 });
 
@@ -529,5 +531,163 @@ describe('DocumentView — a whole block deleted on its own reaches the file', (
     await save(m, doc);
     expect(doc.session.text).not.toContain('---');
     expect(doc.session.text).toMatch(/^\* \[ \] a\n/);
+  });
+});
+
+const pm = () => spy.pm as PMView;
+/** One Live edit, closed off as its own undo step: `text` typed at the start
+ * of the first paragraph-like block. */
+async function editLive(text: string) {
+  await act(async () => {
+    const v = pm();
+    let at = -1;
+    v.state.doc.descendants((n, pos) => { if (at < 0 && n.isTextblock) at = pos + 1; return at < 0; });
+    v.dispatch(closeHistory(v.state.tr.insertText(text, at)));
+  });
+}
+/** One Code edit at the end, its own undo step. */
+async function editCode(text: string) {
+  await act(async () => {
+    const v = cm();
+    v.dispatch({ changes: { from: v.state.doc.length, insert: text }, userEvent: 'input.type', annotations: isolateHistory.of('full') });
+  });
+}
+const undoNotices = (m: Mounted) => m.onInfo.mock.calls.flat().filter((msg) => /^(Undid|Redid)/.test(String(msg)));
+
+describe.each([
+  { label: 'Markdown', path: '/tmp/r.md', text: MD },
+  { label: 'HTML', path: '/tmp/r.html', text: HTML },
+])('DocumentView — $label: a round trip that changed nothing keeps the editor and its undo steps', ({ path, text }) => {
+  it('Live → Code → Live, then undo steps back one edit, not the whole session', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', path, text, 'live');
+    await m.show(doc);
+    await editLive('ONE');
+    await editLive('TWO');
+    doc = await toggle(m, doc, 'code');
+    doc = await toggle(m, doc, 'live');
+
+    await undoIn('live');
+    expect(pm().state.doc.textContent).toContain('ONE');
+    expect(pm().state.doc.textContent).not.toContain('TWO');
+    expect(undoNotices(m)).toEqual([]);
+  });
+
+  it('saved before the round trip: still saved after it, and undo still steps back one edit', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', path, text, 'live');
+    await m.show(doc);
+    await editLive('ONE');
+    await save(m, doc);
+    doc = await toggle(m, doc, 'code');
+    doc = await toggle(m, doc, 'live');
+    expect(m.dirty(), 'saved, then only switched views').toBe(false);
+
+    await undoIn('live');
+    expect(pm().state.doc.textContent).not.toContain('ONE');
+    expect(undoNotices(m)).toEqual([]);
+  });
+
+  it('saving after the round trip writes the same bytes as never leaving', async () => {
+    const m1 = await setup();
+    let a = makeDoc('a', path, text, 'live');
+    await m1.show(a);
+    await editLive('ONE');
+    await editLive('TWO');
+    a = await toggle(m1, a, 'code');
+    a = await toggle(m1, a, 'live');
+    await editLive('THREE');
+    expect(m1.ref.current!.flushToSource()).toBe(true);
+    const roundTrip = a.session.text;
+    await act(async () => root!.unmount()); root = null; container!.remove();
+
+    const m2 = await setup();
+    const b = makeDoc('b', path, text, 'live');
+    await m2.show(b);
+    await editLive('ONE');
+    await editLive('TWO');
+    await editLive('THREE');
+    expect(m2.ref.current!.flushToSource()).toBe(true);
+    expect(roundTrip).toBe(b.session.text);
+  });
+});
+
+describe('DocumentView — when a round trip must start the editor afresh', () => {
+  it('Code → Live → Code with no change keeps Code view\'s own undo steps', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/r.md', MD, 'code');
+    await m.show(doc);
+    await editCode('one\n');
+    await editCode('two\n');
+    doc = await toggle(m, doc, 'live');
+    doc = await toggle(m, doc, 'code');
+
+    await undoIn('code');
+    expect(cm().state.doc.toString()).toBe(MD + 'one\n');
+    expect(undoNotices(m)).toEqual([]);
+  });
+
+  it('a change in the other view: rebuilt, so undo steps back across the switch', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/r.md', MD, 'live');
+    await m.show(doc);
+    await editLive('ONE');
+    doc = await toggle(m, doc, 'code');
+    await editCode('x');
+    doc = await toggle(m, doc, 'live');
+
+    await undoIn('live');
+    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed the last time you were in Code view.');
+  });
+
+  it('a whole-view undo and redo while away: rebuilt, even though the text came back the same', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/r.md', MD, 'live');
+    await m.show(doc);
+    await editLive('ONE');
+    await editLive('TWO');
+    doc = await toggle(m, doc, 'code');
+    await undoIn('code');
+    await redoIn('code');
+    const back = doc.session.text;
+    doc = await toggle(m, doc, 'live');
+    m.onInfo.mockClear();
+
+    await undoIn('live');
+    expect(doc.session.text).toBe(MD);
+    expect(m.onInfo).toHaveBeenLastCalledWith('Undid everything you changed the last time you were in Live view.');
+    expect(back).toContain('TWO');
+  });
+
+  it('a reload while away (same window): never carries on from before the reload', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/r.md', MD, 'live');
+    await m.show(doc);
+    await editLive('ONE');
+    doc = await toggle(m, doc, 'code');
+    doc.session.reload({ path: '/tmp/r.md', format: 'markdown', meta: { eol: 'lf', hadBom: false }, text: doc.session.text });
+    doc = await toggle(m, doc, 'live');
+
+    const before = pm().state.doc.textContent;
+    await undoIn('live');
+    expect(pm().state.doc.textContent).toBe(before);
+  });
+
+  it('a resumed Code view shows the theme chosen while it was away', async () => {
+    const m = await setup();
+    let doc = makeDoc('d', '/tmp/r.md', MD, 'code');
+    await m.show(doc);
+    await editCode('one\n');
+    doc = { ...doc, viewMode: 'live' };
+    await m.show(doc);
+    expect(m.ref.current!.flushToSource()).toBe(true);
+    await m.show(doc, doc.id, 'dark');
+    doc = { ...doc, viewMode: 'code' };
+    await m.show(doc, doc.id, 'dark');
+
+    expect(cm().state.facet(CMEditorView.darkTheme)).toBe(true);
+    await undoIn('code');
+    expect(cm().state.doc.toString()).toBe(MD);
+    expect(undoNotices(m)).toEqual([]);
   });
 });

@@ -268,6 +268,10 @@ interface HtmlLiveViewProps {
   onHistoryEdge?: HistoryEdge;
   /** Surface a non-destructive error to the consumer (e.g. a pasted-image write failure). */
   onError?: (message: string) => void;
+  /** Carry on from an earlier editor's state; see `LiveView`'s prop of the same name. */
+  resumeFrom?: EditorState;
+  /** Hands over the editor's final state as it is torn down, so it can be resumed. */
+  onLeave?: (state: EditorState) => void;
 }
 
 /**
@@ -281,7 +285,7 @@ interface HtmlLiveViewProps {
  */
 export function HtmlLiveView({
   doc, styleText, bodyAttrs = {}, rootAttrs = {},
-  editable = false, docPath = null, onEdit, onViewReady, onStateChange, onLinkShortcut, onLinkOpen, onLinkHover, canOpenLink, onHistoryEdge, onError,
+  editable = false, docPath = null, onEdit, onViewReady, onStateChange, onLinkShortcut, onLinkOpen, onLinkHover, canOpenLink, onHistoryEdge, onError, resumeFrom, onLeave,
 }: HtmlLiveViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const onEditRef = useRef(onEdit); onEditRef.current = onEdit;
@@ -394,7 +398,7 @@ export function HtmlLiveView({
       : [findDecorationsPlugin(), focusDimPlugin(), linkClickPlugin(() => linkHandlers.current)];
 
     const view = new EditorView(bodyEl, {
-      state: EditorState.create({ doc, schema: htmlSchema, plugins }),
+      state: resumeFrom ? resumeFrom.reconfigure({ plugins }) : EditorState.create({ doc, schema: htmlSchema, plugins }),
       editable: () => editable,
       handlePaste: (view, event) => {
         if (!editable || !docPathRef.current) return false;
@@ -473,6 +477,7 @@ export function HtmlLiveView({
 
     return () => {
       schemeMql?.removeEventListener('change', syncCanvas);
+      onLeave?.(view.state);
       onViewReadyRef.current?.(null);
       view.destroy();
     };

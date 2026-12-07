@@ -94,4 +94,47 @@ describe('DocHistory', () => {
     h.endSession('pre-reload', 'reloaded', 'Code', before);
     expect(h.canUndo).toBe(false);
   });
+
+  describe('resuming a view session', () => {
+    it('endSession returns the step it recorded', () => {
+      const h = new DocHistory();
+      const step = h.endSession('a', 'b', 'Live', h.epoch);
+      expect(step).toEqual({ text: 'a', label: 'Live' });
+      expect(h.undo('b')).toBe(step);
+    });
+
+    it('endSession returns null when the session changed nothing', () => {
+      const h = new DocHistory();
+      expect(h.endSession('a', 'a', 'Live', h.epoch)).toBeNull();
+    });
+
+    it('reopen pops the exact step it was given', () => {
+      const h = new DocHistory();
+      const step = h.endSession('a', 'b', 'Live', h.epoch);
+      expect(h.reopen(step)).toBe(true);
+      expect(h.canUndo).toBe(false);
+    });
+
+    it('reopen refuses a step that is no longer on top', () => {
+      const h = new DocHistory();
+      const a = h.endSession('a', 'b', 'Live', h.epoch);
+      h.endSession('b', 'c', 'Code', h.epoch);
+      expect(h.reopen(a)).toBe(false);
+      expect(h.undo('c')).toEqual({ text: 'b', label: 'Code' });
+    });
+
+    it('reopen refuses an equal step that is not the same one', () => {
+      const h = new DocHistory();
+      h.endSession('a', 'b', 'Live', h.epoch);
+      expect(h.reopen({ text: 'a', label: 'Live' })).toBe(false);
+      expect(h.canUndo).toBe(true);
+    });
+
+    it('reopen(null) is a no-op that succeeds', () => {
+      const h = new DocHistory();
+      h.endSession('a', 'b', 'Live', h.epoch);
+      expect(h.reopen(null)).toBe(true);
+      expect(h.canUndo).toBe(true);
+    });
+  });
 });

@@ -49,6 +49,14 @@ interface LiveViewProps {
   docPath?: string | null;
   /** Surface a non-destructive error to the consumer (e.g. a pasted-image write failure). */
   onError?: (msg: string) => void;
+  /**
+   * Carry on from an earlier editor's state instead of building one from `doc`
+   * (which is then ignored): its undo history and dirty marks come with it, its
+   * plugins are replaced by this mount's. Mount-only, like `doc`.
+   */
+  resumeFrom?: EditorState;
+  /** Hands over the editor's final state as it is torn down, so it can be resumed. */
+  onLeave?: (state: EditorState) => void;
 }
 
 export function LiveView({
@@ -64,6 +72,8 @@ export function LiveView({
   onHistoryEdge,
   docPath = null,
   onError,
+  resumeFrom,
+  onLeave,
 }: LiveViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const onEditRef = useRef(onEdit);
@@ -116,7 +126,9 @@ export function LiveView({
       // means no decorations and no link following at all.
       : [findDecorationsPlugin(), focusDimPlugin(), linkClickPlugin(() => linkHandlers.current), codeWrapPlugin()];
     const view = new EditorView(host.current, {
-      state: EditorState.create({ doc, schema: liveSchema, plugins }),
+      // `reconfigure` keeps every plugin field whose key both configurations
+      // share, which is how history and the dirty marks survive.
+      state: resumeFrom ? resumeFrom.reconfigure({ plugins }) : EditorState.create({ doc, schema: liveSchema, plugins }),
       editable: () => editable,
       nodeViews: { codeBlock: codeBlockView, listItem: taskItemView },
       handlePaste: (view, event) => {
@@ -158,6 +170,7 @@ export function LiveView({
     });
     onViewReadyRef.current?.(view);
     return () => {
+      onLeave?.(view.state);
       onViewReadyRef.current?.(null);
       view.destroy();
     };
