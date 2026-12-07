@@ -50,6 +50,9 @@
   --accent-border: #4a2a5e;
   --accent-hover: #7d479e;
   --accent-fg: #ffffff;
+  /* The task-list check mark, in --accent-fg's colour: a data URI cannot
+     read a custom property, so each theme spells the colour out. */
+  --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --seg-active-bg: #5c3474;
   --seg-active-fg: #ffffff;
   --btn-hover-bg: rgba(0, 0, 0, 0.05);
@@ -159,6 +162,9 @@
   --accent-border: #f0a842;
   --accent-hover: #f0a842;
   --accent-fg: #1a1008;
+  /* The task-list check mark, in --accent-fg's colour: a data URI cannot
+     read a custom property, so each theme spells the colour out. */
+  --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%231a1008' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --seg-active-bg: #e4922e;
   --seg-active-fg: #1a1008;
   --btn-hover-bg: rgba(255, 255, 255, 0.07);

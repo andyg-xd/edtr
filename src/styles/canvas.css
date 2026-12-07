@@ -38,10 +38,29 @@
   background: var(--surface-2); border: 1px dashed var(--verbatim-border); border-radius: var(--radius-sm);
   padding: var(--space-4) var(--space-5); white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: var(--text-base);
 }
-/* Task-list item: checkbox and text on one line (the task body is a block div). */
-.live-view .task-item { list-style: none; display: flex; align-items: flex-start; gap: var(--space-3); }
+/* Task-list item: checkbox and text on one line (the task body is a block div).
+   Baseline alignment puts the box on the first line of text whatever the line
+   height, the font size or how many lines the item wraps to; `top` then moves
+   its centre to halfway between the middles of the lowercase letters and the
+   capitals, within 1px of both from 13px to 20px text (measured in WebKit,
+   project-docs/experiments/checkbox-align). */
+.live-view .task-item { list-style: none; display: flex; align-items: baseline; gap: var(--space-3); }
 .live-view .task-item input { margin: 0; flex: none; }
+.live-view .task-item > .task-checkbox {
+  -webkit-appearance: none; appearance: none;
+  font-size: inherit; /* controls don't inherit it; every em here is the text's */
+  width: 0.875em; height: 0.875em;
+  position: relative; top: 0.15em;
+  border: 1.5px solid var(--fg-muted); border-radius: var(--radius-sm);
+  background-color: transparent; background-position: center; background-repeat: no-repeat; background-size: 100%;
+}
 .live-view .task-item > .task-checkbox:not(:disabled) { cursor: pointer; }
+.live-view .task-item > .task-checkbox:not(:disabled):hover { border-color: var(--accent); }
+.live-view .task-item > .task-checkbox:checked {
+  background-color: var(--accent); border-color: var(--accent); background-image: var(--check-mark);
+}
+.live-view .task-item > .task-checkbox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.live-view .task-item > .task-checkbox:disabled { border-color: var(--fg-disabled); cursor: default; }
 .live-view .task-body { flex: 1; }
 .live-view .task-body > p { margin: 0; }
 
