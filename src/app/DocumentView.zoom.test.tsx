@@ -157,3 +157,21 @@ describe.each([
     expect(container!.querySelector('.find-count')!.textContent).toBe(before);
   });
 });
+
+describe('typewriter end padding is not zoomed a second time', () => {
+  // The pad is measured in screen px from the scroller's height, but applied
+  // to the page inside the zoom, which would scale it again: at 50% the last
+  // lines could never reach the hold line, at 300% a huge blank tail.
+  it('Markdown Live divides the pad by the document zoom', () => {
+    const css = readFileSync(resolve(__dirname, '../styles/canvas.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).toMatch(/\.live-view\.edtr-typewriter \.ProseMirror\s*\{\s*padding-bottom:\s*calc\(var\(--edtr-end-pad, 0px\) \/ var\(--edtr-doc-zoom, 1\)\)/);
+  });
+
+  it('HTML Live divides it too, and its page root carries the zoom to divide by', async () => {
+    const m = await setup();
+    await m.show(makeDoc('/tmp/z.html', HTML, 'live'), 2);
+    expect(htmlRoot().style.getPropertyValue('--edtr-doc-zoom')).toBe('2');
+    const shadowCss = Array.from(container!.querySelector('.html-live-view')!.shadowRoot!.querySelectorAll('style')).map((s) => s.textContent).join('\n');
+    expect(shadowCss).toContain('.ProseMirror{padding-bottom:calc(var(--edtr-end-pad, 0px) / var(--edtr-doc-zoom, 1))}');
+  });
+});

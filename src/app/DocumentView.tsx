@@ -709,6 +709,20 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
     typewriter.holdCaret(HOLD_RATIO);
   }, [typewriter, modes.typewriter, codeCursor]);
 
+  // A zoom change moves the caret line on screen without moving the caret, so
+  // nothing else would re-hold it. Deferred: CodeMirror re-measures after a
+  // font change, and page zoom arrives through an asynchronous call, so the
+  // layout is only settled a moment later. The first render is not a change.
+  const zoomSeenRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${docZoom}/${zoomLevel ?? ''}`;
+    const changed = zoomSeenRef.current !== null && zoomSeenRef.current !== key;
+    zoomSeenRef.current = key;
+    if (!changed || !typewriter || !modes.typewriter) return;
+    const timer = setTimeout(() => typewriter.holdCaret(HOLD_RATIO), 60);
+    return () => clearTimeout(timer);
+  }, [docZoom, zoomLevel, typewriter, modes.typewriter]);
+
   // Re-arm the hold when a pointer is released (6c-ii-b, F1 follow-up).
   //
   // The drag guard in the drivers suppresses holds while a pointer is down,

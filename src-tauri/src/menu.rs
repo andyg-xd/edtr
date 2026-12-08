@@ -251,10 +251,11 @@ pub const ZOOM_IN_ID: &str = "zoom-in";
 pub const ZOOM_OUT_ID: &str = "zoom-out";
 pub const ZOOM_RESET_ID: &str = "zoom-reset";
 pub const ZOOM_WHOLE_WINDOW_ID: &str = "toggle-zoom-whole-window";
-/// A menu item has one key equivalent, and macOS shows "+" for zooming in; ⌘=
-/// (the unshifted key on a US keyboard) reaches Zoom In through the window's
-/// own key handler instead (`src/zoom/useWindowZoom.ts`).
-pub const ZOOM_IN_ACCELERATOR: &str = "CmdOrCtrl+Plus";
+/// "=" because the menu's accelerator parser has no "+" (a "Plus" key name is
+/// dropped silently, leaving no shortcut at all). ⌘+ itself (⌘⇧= on a US
+/// keyboard, or a layout's own "+" key) reaches Zoom In through the window's
+/// key handler (`src/zoom/useWindowZoom.ts`), so each press zooms once.
+pub const ZOOM_IN_ACCELERATOR: &str = "CmdOrCtrl+=";
 pub const ZOOM_OUT_ACCELERATOR: &str = "CmdOrCtrl+-";
 pub const ZOOM_RESET_ACCELERATOR: &str = "CmdOrCtrl+0";
 pub const RELEASES_URL: &str = "https://github.com/andyg-xd/edtr/releases/latest";
@@ -743,10 +744,19 @@ mod wrap_accelerator_tests {
     use super::WRAP_ACCELERATOR;
 
     #[test]
-    fn the_zoom_shortcuts_are_command_plus_minus_and_zero() {
-        // ⌘= also zooms in, through the window's own key handler: a menu item
-        // has one key equivalent, and "+" is what macOS shows.
-        assert_eq!(super::ZOOM_IN_ACCELERATOR, "CmdOrCtrl+Plus");
+    fn every_zoom_shortcut_names_a_key_the_menu_can_parse() {
+        // Tauri parses accelerators with `.parse().ok()`, so a key name muda
+        // does not know (as "Plus" was) is dropped silently: no shortcut and
+        // no error. These are the key tokens muda 0.19.3's `parse_key`
+        // accepts for these keys; "+" itself is not one, which is why ⌘+
+        // reaches Zoom In through the window's key handler instead.
+        const PARSEABLE: [&str; 6] = ["=", "Equal", "-", "Minus", "0", "Digit0"];
+        for acc in [super::ZOOM_IN_ACCELERATOR, super::ZOOM_OUT_ACCELERATOR, super::ZOOM_RESET_ACCELERATOR] {
+            let (mods, key) = acc.rsplit_once('+').filter(|(_, k)| !k.is_empty()).unwrap_or(("", acc));
+            assert_eq!(mods, "CmdOrCtrl", "{acc}");
+            assert!(PARSEABLE.contains(&key), "{acc}: key {key:?} is not one muda parses");
+        }
+        assert_eq!(super::ZOOM_IN_ACCELERATOR, "CmdOrCtrl+=");
         assert_eq!(super::ZOOM_OUT_ACCELERATOR, "CmdOrCtrl+-");
         assert_eq!(super::ZOOM_RESET_ACCELERATOR, "CmdOrCtrl+0");
     }

@@ -123,13 +123,20 @@ describe('useWindowZoom', () => {
     expect(lastMenu()).toMatchObject({ zoomInEnabled: true, zoomOutEnabled: true, zoomWholeWindow: false });
   });
 
-  it('⌘= zooms in once; ⌘+ (the menu shortcut) and ⌘⌥= are left alone', async () => {
+  it('⌘+ zooms in once, whether "+" needs Shift (US ⌘⇧=) or not (German ⌘+)', async () => {
+    await mount();
+    await key({ key: '+', metaKey: true, shiftKey: true });
+    expect(zoom.level).toBe(110);
+    await key({ key: '+', metaKey: true });
+    expect(zoom.level).toBe(120);
+  });
+
+  it('leaves ⌘= to the menu (its shortcut) so it never zooms twice, and ignores ⌘⌥+ and Ctrl+', async () => {
     await mount();
     await key({ key: '=', metaKey: true });
-    expect(zoom.level).toBe(110);
-    await key({ key: '+', metaKey: true, shiftKey: true });
-    await key({ key: '=', metaKey: true, altKey: true });
-    expect(zoom.level).toBe(110);
+    await key({ key: '+', metaKey: true, altKey: true });
+    await key({ key: '+', ctrlKey: true });
+    expect(zoom.level).toBe(100);
   });
 
   it('a failed save is reported, and the zoom still applies', async () => {

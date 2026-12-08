@@ -20,9 +20,9 @@ interface ZoomState {
  * by the document views from `docZoom`. The two never apply together: page
  * zoom is 1 whenever `docZoom` is not, and the reverse.
  *
- * ⌘= zooms in here because a menu item has one key equivalent, and Zoom In's
- * is "+". Where "+" needs Shift, macOS sends ⌘= to the page rather than the
- * menu, and this listener is what catches it.
+ * Zoom In's menu shortcut is ⌘= (the menu cannot take "+"). ⌘+ is caught
+ * here instead: ⌘⇧= on a US keyboard, or a layout's own "+" key. ⌘= is left
+ * to the menu, so no press is ever handled twice.
  */
 export function useWindowZoom(onPersistError?: (e: unknown) => void): {
   level: number;
@@ -100,7 +100,7 @@ export function useWindowZoom(onPersistError?: (e: unknown) => void): {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '=' || !e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+      if (e.key !== '+' || !e.metaKey || e.altKey || e.ctrlKey) return;
       e.preventDefault();
       zoomIn();
     };

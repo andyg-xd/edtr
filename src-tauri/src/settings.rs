@@ -27,9 +27,9 @@ pub struct Settings {
     pub theme: String,
     #[serde(rename = "codeWrap", default = "default_code_wrap")]
     pub code_wrap: bool,
-    #[serde(default = "default_zoom")]
+    #[serde(default = "default_zoom", deserialize_with = "lenient_zoom")]
     pub zoom: u32,
-    #[serde(rename = "zoomWholeWindow", default)]
+    #[serde(rename = "zoomWholeWindow", default, deserialize_with = "lenient_bool")]
     pub zoom_whole_window: bool,
 }
 
@@ -39,6 +39,20 @@ pub const ZOOM_LEVELS: [u32; 14] = [50, 60, 70, 80, 90, 100, 110, 120, 135, 150,
 
 fn default_zoom() -> u32 {
     100
+}
+
+/// Any stored zoom value loads: a whole number on the ladder is kept, and
+/// anything else (wrong type, null, off the ladder) is actual size. A strict
+/// `u32` would fail the WHOLE file on a bad value, losing the theme and wrap
+/// choice with it.
+fn lenient_zoom<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_u64().and_then(|n| u32::try_from(n).ok()).map(normalize_zoom).unwrap_or_else(default_zoom))
+}
+
+/// As [`lenient_zoom`]: only a real `true` is on.
+fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(false))
 }
 
 /// A stored level is kept only if it is exactly on the ladder.
@@ -380,6 +394,23 @@ mod store_tests {
     }
 
     #[test]
+    fn a_corrupt_zoom_never_costs_the_other_settings() {
+        // A wrongly typed value must not fail the whole file, which would lose
+        // the theme and wrap choice and let the next save overwrite them.
+        for (zoom, whole) in [(r#""135""#, "true"), ("-5", "true"), ("1.5", "true"), ("null", "true"), ("{}", "1"), ("150", r#""yes""#)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, format!(r#"{{"theme":"dark","codeWrap":false,"zoom":{zoom},"zoomWholeWindow":{whole}}}"#)).unwrap();
+            let s = read_settings(&path).unwrap_or_else(|| panic!("zoom {zoom} / whole {whole} must still load"));
+            assert_eq!((s.theme.as_str(), s.code_wrap), ("dark", false), "zoom {zoom} / whole {whole}");
+            let want_zoom = if zoom == "150" { 150 } else { 100 };
+            assert_eq!(s.zoom, want_zoom, "zoom {zoom}");
+            assert_eq!(s.zoom_whole_window, whole == "true", "whole {whole}");
+        }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
     fn zoom_round_trips_as_zoom_and_zoomWholeWindow() {
         let s = Settings { zoom: 240, zoom_whole_window: true, ..Settings::default() };
         let json = serde_json::to_string(&s).unwrap();

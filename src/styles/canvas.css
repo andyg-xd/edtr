@@ -29,7 +29,10 @@
    nowhere near the cause. HTML Live's equivalent lives in HtmlLiveView.tsx's
    shadow stylesheet instead: this selector cannot reach across the shadow
    boundary the way it reaches into the light DOM here. */
-.live-view.edtr-typewriter .ProseMirror { padding-bottom: var(--edtr-end-pad, 0); }
+/* The pad is measured in screen px but lands inside the document zoom, which
+   would scale it again, so it is divided back out. `0px`, not `0`: a unitless
+   0 inside calc() is a number, which padding does not accept. */
+.live-view.edtr-typewriter .ProseMirror { padding-bottom: calc(var(--edtr-end-pad, 0px) / var(--edtr-doc-zoom, 1)); }
 
 /* Like .code-view/.live-view: scroll the rendered page internally so the
    window chrome + ribbon stay pinned. No padding — the HTML page controls

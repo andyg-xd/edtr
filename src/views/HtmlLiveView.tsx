@@ -218,7 +218,9 @@ export const FOCUS_DIM_CSS =
  * whenever the mode is off — the driver REMOVES the property rather than
  * zeroing it, so an absent variable and an explicit 0 read the same way here.
  */
-const TYPEWRITER_PAD_CSS = '.ProseMirror{padding-bottom:var(--edtr-end-pad, 0)}';
+// Divided by the document zoom: the pad is measured in screen px but applied
+// inside the zoomed page root (see `applyDocZoom`).
+const TYPEWRITER_PAD_CSS = '.ProseMirror{padding-bottom:calc(var(--edtr-end-pad, 0px) / var(--edtr-doc-zoom, 1))}';
 
 /**
  * Browser-default reset for the shadow render, injected FIRST (lowest priority)
@@ -293,6 +295,7 @@ interface HtmlLiveViewProps {
  */
 function applyDocZoom(htmlEl: HTMLElement, zoom: number): void {
   htmlEl.style.setProperty('zoom', String(zoom), 'important');
+  htmlEl.style.setProperty('--edtr-doc-zoom', String(zoom));
 }
 
 /**
