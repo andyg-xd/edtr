@@ -28,6 +28,7 @@ import { openPayload, docToShow } from '../files/openRouting';
 import { basename } from '../files/fileTypes';
 import { recordRecent } from '../files/recents';
 import { useTheme } from '../settings/useTheme';
+import { useWindowZoom } from '../zoom/useWindowZoom';
 import { useCodeWrap } from '../settings/useCodeWrap';
 import { useWindowWritingModes } from '../settings/useWindowWritingModes';
 import { useOpenDocuments } from './useOpenDocuments';
@@ -79,6 +80,11 @@ export function EditorWindow() {
   const { codeWrap, toggleCodeWrap, syncWrapMenu, reportLiveWrap } = useCodeWrap(
     useCallback(() => {
       setInfoNotice('Your line-wrapping choice could not be saved. It applies to this window, but new windows will not start with it.');
+    }, []),
+  );
+  const zoom = useWindowZoom(
+    useCallback(() => {
+      setInfoNotice('Your zoom choice could not be saved. It applies to this window, but new windows will not start with it.');
     }, []),
   );
   const { modes: writingModes, setMode: setWritingMode, toggleMode: toggleWritingMode } = useWindowWritingModes();
@@ -575,6 +581,10 @@ export function EditorWindow() {
     },
     onUndo: () => runMenuHistory('undo', viewRef.current),
     onRedo: () => runMenuHistory('redo', viewRef.current),
+    onZoomIn: zoom.zoomIn,
+    onZoomOut: zoom.zoomOut,
+    onZoomReset: zoom.zoomReset,
+    onToggleZoomWholeWindow: zoom.toggleWholeWindow,
   });
 
   const effectiveViewMode: ViewMode = active && active.viewMode === 'live' && activeLiveAvailable ? 'live' : 'code';

@@ -24,6 +24,7 @@ import { act } from 'react';
 import type { ReactElement } from 'react';
 import { useCodeWrap } from './useCodeWrap';
 import { loadSettings, saveCodeWrap, onSettingsChanged } from './settingsStore';
+import type { StoredSettings } from './settingsStore';
 
 let onPersistError: ((e: unknown) => void) | undefined;
 let liveReport: ReturnType<typeof useCodeWrap>['reportLiveWrap'] = () => {};
@@ -75,7 +76,7 @@ describe('useCodeWrap', () => {
   });
 
   it('adopts a stored false', async () => {
-    vi.mocked(loadSettings).mockResolvedValue({ theme: 'system', codeWrap: false });
+    vi.mocked(loadSettings).mockResolvedValue({ theme: 'system', codeWrap: false, zoom: 100, zoomWholeWindow: false });
     const c = await render(<Probe />);
     expect(wrap(c)).toBe('false');
   });
@@ -83,13 +84,13 @@ describe('useCodeWrap', () => {
   it('does not follow another window turning wrapping off', async () => {
     // Each window wraps on its own: the stored value is only where a NEW
     // window starts, so a change saved by another window must not reach this one.
-    let emit: (s: { theme: 'system'; codeWrap: boolean }) => void = () => {};
+    let emit: (s: StoredSettings) => void = () => {};
     vi.mocked(onSettingsChanged).mockImplementation(async (cb) => {
       emit = cb;
       return () => {};
     });
     const c = await render(<Probe />);
-    await act(async () => emit({ theme: 'system', codeWrap: false }));
+    await act(async () => emit({ theme: 'system', codeWrap: false, zoom: 100, zoomWholeWindow: false }));
     expect(wrap(c)).toBe('true');
   });
 
@@ -110,7 +111,7 @@ describe('useCodeWrap', () => {
   });
 
   it('reports its wrap state to the menu once it has adopted the stored value', async () => {
-    vi.mocked(loadSettings).mockResolvedValue({ theme: 'system', codeWrap: false });
+    vi.mocked(loadSettings).mockResolvedValue({ theme: 'system', codeWrap: false, zoom: 100, zoomWholeWindow: false });
     await render(<Probe />);
     expect(menuReports().at(-1)).toEqual({ wrap: false, wrapEnabled: true });
   });

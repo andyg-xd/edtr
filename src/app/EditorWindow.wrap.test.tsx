@@ -25,6 +25,12 @@ vi.mock('../settings/useCodeWrap', () => ({
 vi.mock('../settings/useWindowWritingModes', () => ({
   useWindowWritingModes: () => ({ modes: { typewriter: false, focus: false }, setMode: () => {}, toggleMode: () => {} }),
 }));
+vi.mock('../zoom/useWindowZoom', () => ({
+  useWindowZoom: () => ({
+    level: 100, wholeWindow: false, docZoom: 1,
+    zoomIn: () => {}, zoomOut: () => {}, zoomReset: () => {}, toggleWholeWindow: () => {},
+  }),
+}));
 vi.mock('./DocumentView', () => ({
   DocumentView: forwardRef(function DocumentViewStub(props: Record<string, unknown>, ref) {
     h.docProps = props;

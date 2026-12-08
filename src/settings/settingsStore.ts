@@ -12,6 +12,10 @@ import type { ThemeMode } from './theme';
 export interface StoredSettings {
   theme: ThemeMode;
   codeWrap: boolean;
+  /** The last zoom level chosen in any window, in percent; new windows start at it. */
+  zoom: number;
+  /** Whether that zoom applied to the whole window rather than the document area. */
+  zoomWholeWindow: boolean;
 }
 
 /** Read persisted settings from the durable Tauri store; null if none saved yet
@@ -30,6 +34,12 @@ export async function saveTheme(mode: ThemeMode): Promise<void> {
  * windows that are already open do not follow it. */
 export async function saveCodeWrap(enabled: boolean): Promise<void> {
   await invoke('set_code_wrap', { enabled });
+}
+
+/** Persist the last zoom choice, which new windows start with. Windows that
+ * are already open keep their own zoom. */
+export async function saveZoomDefault(level: number, wholeWindow: boolean): Promise<void> {
+  await invoke('set_zoom_default', { level, wholeWindow });
 }
 
 /** Subscribe (window-scoped) to cross-window settings changes. */

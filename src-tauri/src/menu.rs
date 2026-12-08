@@ -89,17 +89,27 @@ fn build_recent_submenu<R: Runtime>(app: &AppHandle<R>, recents: &[RecentEntry])
 /// new window starts in, so it seeds this cache at launch and nothing more.
 /// In Live view the window reports the caret's code block instead, and
 /// `wrap_enabled` is false wherever a wrap command would do nothing there.
+///
+/// Zoom is per-window on the same model: `zoom_in_enabled` / `zoom_out_enabled`
+/// grey the items out at the ends of the ladder, and `zoom_whole_window` is the
+/// Zoom Whole Window mark, all as the focused window last reported them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuModes {
     pub typewriter: bool,
     pub focus: bool,
     pub wrap: bool,
     pub wrap_enabled: bool,
+    pub zoom_in_enabled: bool,
+    pub zoom_out_enabled: bool,
+    pub zoom_whole_window: bool,
 }
 
 impl Default for MenuModes {
     fn default() -> Self {
-        MenuModes { typewriter: false, focus: false, wrap: true, wrap_enabled: true }
+        MenuModes {
+            typewriter: false, focus: false, wrap: true, wrap_enabled: true,
+            zoom_in_enabled: true, zoom_out_enabled: true, zoom_whole_window: false,
+        }
     }
 }
 
@@ -113,12 +123,18 @@ impl MenuModes {
         focus: Option<bool>,
         wrap: Option<bool>,
         wrap_enabled: Option<bool>,
+        zoom_in_enabled: Option<bool>,
+        zoom_out_enabled: Option<bool>,
+        zoom_whole_window: Option<bool>,
     ) -> Self {
         MenuModes {
             typewriter: typewriter.unwrap_or(self.typewriter),
             focus: focus.unwrap_or(self.focus),
             wrap: wrap.unwrap_or(self.wrap),
             wrap_enabled: wrap_enabled.unwrap_or(self.wrap_enabled),
+            zoom_in_enabled: zoom_in_enabled.unwrap_or(self.zoom_in_enabled),
+            zoom_out_enabled: zoom_out_enabled.unwrap_or(self.zoom_out_enabled),
+            zoom_whole_window: zoom_whole_window.unwrap_or(self.zoom_whole_window),
         }
     }
 }
@@ -136,17 +152,23 @@ pub struct MenuModeState(pub std::sync::Mutex<MenuModes>);
 /// up by. A missing item is ignored rather than an error: the only way it can
 /// happen is a build that no longer has a View menu, and failing a mode toggle
 /// is not worth propagating over.
+#[allow(clippy::too_many_arguments)]
 pub fn set_mode_checks<R: Runtime>(
     app: &AppHandle<R>,
     typewriter: Option<bool>,
     focus: Option<bool>,
     wrap: Option<bool>,
     wrap_enabled: Option<bool>,
+    zoom_in_enabled: Option<bool>,
+    zoom_out_enabled: Option<bool>,
+    zoom_whole_window: Option<bool>,
 ) {
     let state = app.state::<MenuModeState>();
     let modes = {
         let Ok(mut cached) = state.0.lock() else { return };
-        *cached = cached.with_report(typewriter, focus, wrap, wrap_enabled);
+        *cached = cached.with_report(
+            typewriter, focus, wrap, wrap_enabled, zoom_in_enabled, zoom_out_enabled, zoom_whole_window,
+        );
         *cached
     };
     set_check(app, "toggle-typewriter", modes.typewriter);
@@ -155,6 +177,26 @@ pub fn set_mode_checks<R: Runtime>(
     with_check_item(app, WRAP_ID, |item| {
         let _ = item.set_enabled(modes.wrap_enabled);
     });
+    set_check(app, ZOOM_WHOLE_WINDOW_ID, modes.zoom_whole_window);
+    set_item_enabled(app, ZOOM_IN_ID, modes.zoom_in_enabled);
+    set_item_enabled(app, ZOOM_OUT_ID, modes.zoom_out_enabled);
+}
+
+/// Enable or grey out the plain (non-check) item with `id`; missing items are
+/// ignored, as in [`with_check_item`].
+fn set_item_enabled<R: Runtime>(app: &AppHandle<R>, id: &str, enabled: bool) {
+    let Some(menu) = app.menu() else { return };
+    let Ok(items) = menu.items() else { return };
+    for kind in items {
+        let Some(submenu) = kind.as_submenu() else { continue };
+        let Ok(children) = submenu.items() else { continue };
+        for child in children {
+            let Some(item) = child.as_menuitem() else { continue };
+            if item.id().0.as_str() == id {
+                let _ = item.set_enabled(enabled);
+            }
+        }
+    }
 }
 
 /// Point the check item with `id` at `checked`; a menu or item that is missing
@@ -191,8 +233,11 @@ pub fn sync_view_menu(
     focus: Option<bool>,
     wrap: Option<bool>,
     wrap_enabled: Option<bool>,
+    zoom_in_enabled: Option<bool>,
+    zoom_out_enabled: Option<bool>,
+    zoom_whole_window: Option<bool>,
 ) {
-    set_mode_checks(&app, typewriter, focus, wrap, wrap_enabled);
+    set_mode_checks(&app, typewriter, focus, wrap, wrap_enabled, zoom_in_enabled, zoom_out_enabled, zoom_whole_window);
 }
 
 /// Edtr never checks for updates itself (no network access); this item only
@@ -202,6 +247,16 @@ pub const CHECK_UPDATES_ID: &str = "check-updates";
 pub const WRAP_ID: &str = "toggle-wrap";
 /// Needs ⌘: macOS hands an ⌥-only key equivalent to text input (it types Ω) before the menu sees it.
 pub const WRAP_ACCELERATOR: &str = "Alt+Cmd+Z";
+pub const ZOOM_IN_ID: &str = "zoom-in";
+pub const ZOOM_OUT_ID: &str = "zoom-out";
+pub const ZOOM_RESET_ID: &str = "zoom-reset";
+pub const ZOOM_WHOLE_WINDOW_ID: &str = "toggle-zoom-whole-window";
+/// A menu item has one key equivalent, and macOS shows "+" for zooming in; ⌘=
+/// (the unshifted key on a US keyboard) reaches Zoom In through the window's
+/// own key handler instead (`src/zoom/useWindowZoom.ts`).
+pub const ZOOM_IN_ACCELERATOR: &str = "CmdOrCtrl+Plus";
+pub const ZOOM_OUT_ACCELERATOR: &str = "CmdOrCtrl+-";
+pub const ZOOM_RESET_ACCELERATOR: &str = "CmdOrCtrl+0";
 pub const RELEASES_URL: &str = "https://github.com/andyg-xd/edtr/releases/latest";
 
 /// Put the Wrap Lines checkmark back to the focused window's last report.
@@ -233,6 +288,10 @@ pub fn menu_event_name(id: &str) -> Option<&'static str> {
         "toggle-typewriter" => "menu://toggle-typewriter",
         "toggle-focus" => "menu://toggle-focus",
         WRAP_ID => "menu://toggle-wrap",
+        ZOOM_IN_ID => "menu://zoom-in",
+        ZOOM_OUT_ID => "menu://zoom-out",
+        ZOOM_RESET_ID => "menu://zoom-reset",
+        ZOOM_WHOLE_WINDOW_ID => "menu://toggle-zoom-whole-window",
         "undo" => "menu://undo",
         "redo" => "menu://redo",
         _ => return None,
@@ -401,8 +460,20 @@ pub fn build_menu<R: Runtime>(
     let wrap = CheckMenuItem::with_id(
         app, WRAP_ID, "Wrap Lines", modes.wrap_enabled, modes.wrap, Some(WRAP_ACCELERATOR),
     )?;
+    // Per-window too: the enabled state and the mark follow the focused window.
+    let zoom_in = MenuItem::with_id(app, ZOOM_IN_ID, "Zoom In", modes.zoom_in_enabled, Some(ZOOM_IN_ACCELERATOR))?;
+    let zoom_out = MenuItem::with_id(app, ZOOM_OUT_ID, "Zoom Out", modes.zoom_out_enabled, Some(ZOOM_OUT_ACCELERATOR))?;
+    let zoom_reset = MenuItem::with_id(app, ZOOM_RESET_ID, "Actual Size", true, Some(ZOOM_RESET_ACCELERATOR))?;
+    let zoom_whole = CheckMenuItem::with_id(
+        app, ZOOM_WHOLE_WINDOW_ID, "Zoom Whole Window", true, modes.zoom_whole_window, None::<&str>,
+    )?;
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(&wrap)
+        .separator()
+        .item(&zoom_in)
+        .item(&zoom_out)
+        .item(&zoom_reset)
+        .item(&zoom_whole)
         .separator()
         .item(&typewriter)
         .item(&focus)
@@ -502,6 +573,7 @@ mod view_menu_tests {
             "open", "open-folder", "save", "save-as", "close", "print",
             "find", "find-next", "find-prev", "replace",
             "toggle-typewriter", "toggle-focus", "toggle-wrap", "undo", "redo",
+            "zoom-in", "zoom-out", "zoom-reset", "toggle-zoom-whole-window",
         ] {
             assert_eq!(
                 menu_event_name(id),
@@ -611,20 +683,41 @@ mod view_menu_tests {
     fn a_wrap_report_moves_only_the_wrap_mark() {
         // The wrap state and the writing modes are reported by separate parts
         // of a window, so each report must leave the other's marks alone.
-        let shown = MenuModes { typewriter: true, focus: true, wrap: true, wrap_enabled: true };
+        let shown = MenuModes { typewriter: true, focus: true, wrap: true, wrap_enabled: true, ..MenuModes::default() };
         assert_eq!(
-            shown.with_report(None, None, Some(false), None),
-            MenuModes { typewriter: true, focus: true, wrap: false, wrap_enabled: true },
+            shown.with_report(None, None, Some(false), None, None, None, None),
+            MenuModes { typewriter: true, focus: true, wrap: false, wrap_enabled: true, ..MenuModes::default() },
         );
     }
 
     #[test]
     fn a_writing_mode_report_leaves_the_wrap_mark_alone() {
-        let shown = MenuModes { typewriter: false, focus: false, wrap: false, wrap_enabled: false };
+        let shown = MenuModes { typewriter: false, focus: false, wrap: false, wrap_enabled: false, ..MenuModes::default() };
         assert_eq!(
-            shown.with_report(Some(true), Some(false), None, None),
-            MenuModes { typewriter: true, focus: false, wrap: false, wrap_enabled: false },
+            shown.with_report(Some(true), Some(false), None, None, None, None, None),
+            MenuModes { typewriter: true, focus: false, wrap: false, wrap_enabled: false, ..MenuModes::default() },
         );
+    }
+
+    #[test]
+    fn zoom_starts_with_both_directions_enabled_and_whole_window_off() {
+        // Before any window reports, a fresh window is at actual size, which
+        // can zoom either way, in the default document-only mode.
+        let m = MenuModes::default();
+        assert!(m.zoom_in_enabled && m.zoom_out_enabled);
+        assert!(!m.zoom_whole_window);
+    }
+
+    #[test]
+    fn a_zoom_report_moves_only_the_zoom_items() {
+        let shown = MenuModes { typewriter: true, focus: false, wrap: false, wrap_enabled: true, ..MenuModes::default() };
+        let after = shown.with_report(None, None, None, None, Some(false), Some(true), Some(true));
+        assert_eq!(after, MenuModes {
+            typewriter: true, focus: false, wrap: false, wrap_enabled: true,
+            zoom_in_enabled: false, zoom_out_enabled: true, zoom_whole_window: true,
+        });
+        // ...and a wrap report leaves the zoom items alone.
+        assert_eq!(after.with_report(None, None, Some(true), None, None, None, None).zoom_whole_window, true);
     }
 
     #[test]
@@ -638,16 +731,25 @@ mod view_menu_tests {
         // Live view with the caret outside a code block, or HTML Live: the
         // command does nothing there, so the item is disabled, not just unchecked.
         let shown = MenuModes::default();
-        let greyed = shown.with_report(None, None, Some(false), Some(false));
+        let greyed = shown.with_report(None, None, Some(false), Some(false), None, None, None);
         assert!(!greyed.wrap_enabled);
-        assert_eq!(greyed.with_report(Some(true), None, None, None).wrap_enabled, false);
-        assert!(greyed.with_report(None, None, Some(true), Some(true)).wrap_enabled);
+        assert_eq!(greyed.with_report(Some(true), None, None, None, None, None, None).wrap_enabled, false);
+        assert!(greyed.with_report(None, None, Some(true), Some(true), None, None, None).wrap_enabled);
     }
 }
 
 #[cfg(test)]
 mod wrap_accelerator_tests {
     use super::WRAP_ACCELERATOR;
+
+    #[test]
+    fn the_zoom_shortcuts_are_command_plus_minus_and_zero() {
+        // ⌘= also zooms in, through the window's own key handler: a menu item
+        // has one key equivalent, and "+" is what macOS shows.
+        assert_eq!(super::ZOOM_IN_ACCELERATOR, "CmdOrCtrl+Plus");
+        assert_eq!(super::ZOOM_OUT_ACCELERATOR, "CmdOrCtrl+-");
+        assert_eq!(super::ZOOM_RESET_ACCELERATOR, "CmdOrCtrl+0");
+    }
 
     #[test]
     fn wrap_lines_uses_option_command_z() {
@@ -674,6 +776,10 @@ mod menu_event_name_tests {
             ("replace", "menu://replace"),
             ("undo", "menu://undo"),
             ("redo", "menu://redo"),
+            ("zoom-in", "menu://zoom-in"),
+            ("zoom-out", "menu://zoom-out"),
+            ("zoom-reset", "menu://zoom-reset"),
+            ("toggle-zoom-whole-window", "menu://toggle-zoom-whole-window"),
         ] {
             assert_eq!(menu_event_name(id), Some(event), "id {id}");
         }

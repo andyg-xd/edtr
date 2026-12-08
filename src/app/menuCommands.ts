@@ -12,6 +12,7 @@ export const MENU_COMMANDS = [
   'find', 'find-next', 'find-prev', 'replace',
   'toggle-typewriter', 'toggle-focus', 'toggle-wrap',
   'undo', 'redo',
+  'zoom-in', 'zoom-out', 'zoom-reset', 'toggle-zoom-whole-window',
 ] as const;
 
 /** The native-menu commands the Rust side emits as `menu://<command>` events. */
@@ -50,6 +51,14 @@ export interface MenuHandlers {
   onUndo: () => void;
   /** Edit → Redo (⇧⌘Z). */
   onRedo: () => void;
+  /** View → Zoom In (⌘+; ⌘= arrives through the window's key handler). */
+  onZoomIn: () => void;
+  /** View → Zoom Out (⌘−). */
+  onZoomOut: () => void;
+  /** View → Actual Size (⌘0). */
+  onZoomReset: () => void;
+  /** View → Zoom Whole Window. */
+  onToggleZoomWholeWindow: () => void;
 }
 
 /**
@@ -76,5 +85,9 @@ export function dispatchMenuCommand(command: MenuCommand, handlers: MenuHandlers
     case 'toggle-wrap': handlers.onToggleWrap(); break;
     case 'undo': handlers.onUndo(); break;
     case 'redo': handlers.onRedo(); break;
+    case 'zoom-in': handlers.onZoomIn(); break;
+    case 'zoom-out': handlers.onZoomOut(); break;
+    case 'zoom-reset': handlers.onZoomReset(); break;
+    case 'toggle-zoom-whole-window': handlers.onToggleZoomWholeWindow(); break;
   }
 }

@@ -23,6 +23,10 @@ function tracked(): MenuHandlers & { calls: string[] } {
     onToggleWrap: () => calls.push('toggle-wrap'),
     onUndo: () => calls.push('undo'),
     onRedo: () => calls.push('redo'),
+    onZoomIn: () => calls.push('zoom-in'),
+    onZoomOut: () => calls.push('zoom-out'),
+    onZoomReset: () => calls.push('zoom-reset'),
+    onToggleZoomWholeWindow: () => calls.push('toggle-zoom-whole-window'),
   };
 }
 
@@ -47,6 +51,10 @@ function makeHandlers(): MenuHandlers {
     onToggleWrap: vi.fn(),
     onUndo: vi.fn(),
     onRedo: vi.fn(),
+    onZoomIn: vi.fn(),
+    onZoomOut: vi.fn(),
+    onZoomReset: vi.fn(),
+    onToggleZoomWholeWindow: vi.fn(),
   };
 }
 
@@ -55,6 +63,7 @@ describe('dispatchMenuCommand', () => {
     const all = [
       'open', 'open-folder', 'save', 'save-as', 'close', 'print', 'quit-poll', 'quit-abort',
       'find', 'find-next', 'find-prev', 'replace', 'toggle-wrap', 'undo', 'redo',
+      'zoom-in', 'zoom-out', 'zoom-reset', 'toggle-zoom-whole-window',
     ] as const satisfies readonly MenuCommand[];
     for (const cmd of all) {
       const h = tracked();
@@ -86,6 +95,20 @@ describe('dispatchMenuCommand', () => {
     expect(handlers.onPrint).toHaveBeenCalledTimes(1);
     for (const [name, fn] of Object.entries(handlers)) {
       if (name !== 'onPrint') expect(fn, name).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ['zoom-in', 'onZoomIn'],
+    ['zoom-out', 'onZoomOut'],
+    ['zoom-reset', 'onZoomReset'],
+    ['toggle-zoom-whole-window', 'onToggleZoomWholeWindow'],
+  ] as const)('routes %s to %s and nothing else', (command, handler) => {
+    const handlers = makeHandlers();
+    dispatchMenuCommand(command, handlers);
+    expect(handlers[handler]).toHaveBeenCalledTimes(1);
+    for (const [name, fn] of Object.entries(handlers)) {
+      if (name !== handler) expect(fn, name).not.toHaveBeenCalled();
     }
   });
 

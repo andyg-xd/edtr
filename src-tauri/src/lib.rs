@@ -220,6 +220,7 @@ pub fn run() {
             settings::get_settings,
             settings::set_theme,
             settings::set_code_wrap,
+            settings::set_zoom_default,
             menu::sync_view_menu,
             export::print_html,
             sidebar_geometry::set_sidebar_window_growth

@@ -19,10 +19,31 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 /// defaults to on, so a 1.0.1 file that predates it loads with wrapping on.
 /// Wrapping is per-window; this is the last choice made in any window, which
 /// is what a new window starts with.
+///
+/// `zoom` and `zoom_whole_window` are the same kind of thing: the last zoom
+/// level and mode chosen in any window, which a NEW window starts with. Open
+/// windows keep their own. A file from before zoom loads at 100, document only.
 pub struct Settings {
     pub theme: String,
     #[serde(rename = "codeWrap", default = "default_code_wrap")]
     pub code_wrap: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom: u32,
+    #[serde(rename = "zoomWholeWindow", default)]
+    pub zoom_whole_window: bool,
+}
+
+/// The zoom ladder, in percent. A copy of `src/zoom/zoomLevels.ts`'s, kept to
+/// validate what is stored; a test pins the values.
+pub const ZOOM_LEVELS: [u32; 14] = [50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 170, 200, 240, 300];
+
+fn default_zoom() -> u32 {
+    100
+}
+
+/// A stored level is kept only if it is exactly on the ladder.
+fn normalize_zoom(level: u32) -> u32 {
+    if ZOOM_LEVELS.contains(&level) { level } else { default_zoom() }
 }
 
 fn default_code_wrap() -> bool {
@@ -31,7 +52,7 @@ fn default_code_wrap() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: "system".to_string(), code_wrap: default_code_wrap() }
+        Settings { theme: "system".to_string(), code_wrap: default_code_wrap(), zoom: default_zoom(), zoom_whole_window: false }
     }
 }
 
@@ -56,11 +77,17 @@ pub fn with_code_wrap(current: &Settings, enabled: bool) -> Settings {
     Settings { code_wrap: enabled, ..current.clone() }
 }
 
+/// A copy of `current` with a new zoom default and everything else preserved.
+pub fn with_zoom(current: &Settings, level: u32, whole_window: bool) -> Settings {
+    Settings { zoom: normalize_zoom(level), zoom_whole_window: whole_window, ..current.clone() }
+}
+
 /// Read settings from an exact file path. Missing / corrupt / invalid-theme → None
 /// (the caller treats None as "no valid persisted settings" → seed from cache).
 fn read_settings(path: &Path) -> Option<Settings> {
     let text = std::fs::read_to_string(path).ok()?;
-    let s: Settings = serde_json::from_str(&text).ok()?;
+    let mut s: Settings = serde_json::from_str(&text).ok()?;
+    s.zoom = normalize_zoom(s.zoom);
     if is_valid_theme(&s.theme) { Some(s) } else { None }
 }
 
@@ -198,6 +225,19 @@ pub fn set_code_wrap<R: Runtime>(
     Ok(())
 }
 
+/// Persist the last zoom choice, the level and mode a new window starts in,
+/// only when it changed. Open windows keep their own zoom.
+#[tauri::command]
+pub fn set_zoom_default<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<SettingsState>,
+    level: u32,
+    whole_window: bool,
+) -> Result<(), String> {
+    apply_if_changed(&app, &state, |current| Ok(with_zoom(current, level, whole_window)))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod store_tests {
     use super::*;
@@ -223,7 +263,7 @@ mod store_tests {
         std::fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
         assert_eq!(
             read_settings(&path),
-            Some(Settings { theme: "dark".into(), code_wrap: true })
+            Some(Settings { theme: "dark".into(), code_wrap: true, ..Settings::default() })
         );
     }
 
@@ -261,7 +301,7 @@ mod store_tests {
     fn write_then_read_roundtrips() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        let s = Settings { theme: "light".into(), code_wrap: true };
+        let s = Settings { theme: "light".into(), code_wrap: true, ..Settings::default() };
         write_settings(&path, &s).unwrap();
         assert_eq!(read_settings(&path), Some(s));
     }
@@ -294,7 +334,7 @@ mod store_tests {
         // and named for the general property rather than for the modes,
         // because the trap returns the moment any second field is added --
         // which is exactly when nobody would think to re-derive it.
-        let current = Settings { theme: "dark".into(), code_wrap: true };
+        let current = Settings { theme: "dark".into(), code_wrap: true, ..Settings::default() };
         let merged = with_theme(&current, "light".into());
         assert_eq!(merged.theme, "light");
     }
@@ -303,8 +343,54 @@ mod store_tests {
     fn stored_code_wrap_defaults_on_until_something_is_saved() {
         let state = SettingsState::default();
         assert!(stored_code_wrap(&state));
-        *state.0.lock().unwrap() = Some(Settings { theme: "dark".into(), code_wrap: false });
+        *state.0.lock().unwrap() = Some(Settings { theme: "dark".into(), code_wrap: false, ..Settings::default() });
         assert!(!stored_code_wrap(&state));
+    }
+
+    #[test]
+    fn with_zoom_preserves_theme_and_code_wrap() {
+        let current = Settings { theme: "dark".into(), code_wrap: false, ..Settings::default() };
+        let next = with_zoom(&current, 150, true);
+        assert_eq!(next, Settings { theme: "dark".into(), code_wrap: false, zoom: 150, zoom_whole_window: true });
+        // ...and the other setters keep zoom.
+        assert_eq!(with_theme(&next, "light".into()).zoom, 150);
+        assert!(with_code_wrap(&next, true).zoom_whole_window);
+    }
+
+    #[test]
+    fn a_settings_file_from_1_0_3_loads_zoom_100_and_whole_window_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"theme":"dark","codeWrap":false}"#).unwrap();
+        let s = read_settings(&path).expect("a 1.0.3 settings file must still load");
+        assert_eq!((s.theme.as_str(), s.code_wrap, s.zoom, s.zoom_whole_window), ("dark", false, 100, false));
+    }
+
+    #[test]
+    fn an_off_ladder_zoom_loads_as_100_and_keeps_the_rest() {
+        for bad in [0, 1000, 115] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, format!(r#"{{"theme":"light","zoom":{bad},"zoomWholeWindow":true}}"#)).unwrap();
+            let s = read_settings(&path).expect("loads");
+            assert_eq!(s.zoom, 100, "stored {bad}");
+            assert_eq!(s.theme, "light");
+            assert!(s.zoom_whole_window);
+        }
+    }
+
+    #[test]
+    fn zoom_round_trips_as_zoom_and_zoomWholeWindow() {
+        let s = Settings { zoom: 240, zoom_whole_window: true, ..Settings::default() };
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains(r#""zoom":240"#) && json.contains(r#""zoomWholeWindow":true"#), "{json}");
+    }
+
+    #[test]
+    fn the_rust_zoom_ladder_matches_the_frontends() {
+        // src/zoom/zoomLevels.ts holds the same list; the frontend test reads
+        // nothing from here, so this pins the copy by value.
+        assert_eq!(ZOOM_LEVELS, [50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 170, 200, 240, 300]);
     }
 
     #[test]
@@ -319,14 +405,14 @@ mod store_tests {
         std::fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
         assert_eq!(
             read_settings(&path),
-            Some(Settings { theme: "dark".into(), code_wrap: true })
+            Some(Settings { theme: "dark".into(), code_wrap: true, ..Settings::default() })
         );
     }
 
     #[test]
     #[allow(non_snake_case)]
     fn code_wrap_round_trips_as_codeWrap() {
-        let s = Settings { theme: "light".into(), code_wrap: false };
+        let s = Settings { theme: "light".into(), code_wrap: false, ..Settings::default() };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains(r#""codeWrap":false"#), "{json}");
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
@@ -334,15 +420,15 @@ mod store_tests {
 
     #[test]
     fn with_code_wrap_preserves_theme() {
-        let current = Settings { theme: "dark".into(), code_wrap: true };
+        let current = Settings { theme: "dark".into(), code_wrap: true, ..Settings::default() };
         let merged = with_code_wrap(&current, false);
-        assert_eq!(merged, Settings { theme: "dark".into(), code_wrap: false });
+        assert_eq!(merged, Settings { theme: "dark".into(), code_wrap: false, ..Settings::default() });
     }
 
     #[test]
     fn with_theme_preserves_code_wrap() {
-        let current = Settings { theme: "dark".into(), code_wrap: false };
+        let current = Settings { theme: "dark".into(), code_wrap: false, ..Settings::default() };
         let merged = with_theme(&current, "light".into());
-        assert_eq!(merged, Settings { theme: "light".into(), code_wrap: false });
+        assert_eq!(merged, Settings { theme: "light".into(), code_wrap: false, ..Settings::default() });
     }
 }
