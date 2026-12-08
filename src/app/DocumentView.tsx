@@ -165,10 +165,14 @@ interface DocumentViewProps {
    * document goes away) and the window's own wrapping applies again.
    */
   onLiveWrapChange?: (report: LiveWrapReport | null) => void;
+  /** Document-only zoom (1 = actual size; 1 whenever the whole window is zoomed). */
+  docZoom?: number;
+  /** The window's zoom level in percent, for the status bar, in either mode. */
+  zoomLevel?: number;
 }
 
 export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(function DocumentView(
-  { doc, effectiveTheme, codeWrap = true, modes, onSetWritingMode, onExport, onDirtyChange, onLiveAvailableChange, onError, onInfo, onOutlineChange, outlineVisible = false, onLiveWrapChange }, ref,
+  { doc, effectiveTheme, codeWrap = true, modes, onSetWritingMode, onExport, onDirtyChange, onLiveAvailableChange, onError, onInfo, onOutlineChange, outlineVisible = false, onLiveWrapChange, docZoom = 1, zoomLevel }, ref,
 ) {
   const session = doc.session;
   const viewMode = doc.viewMode;
@@ -1151,13 +1155,14 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
         {findBar}
         {replaceGuard}
         <HtmlLiveView
+          zoom={docZoom}
           key={`htmllive-${doc.id}-${restoreGen}`}
           doc={liveHtml.doc} styleText={liveHtml.styleText} bodyAttrs={liveHtml.bodyAttrs} rootAttrs={liveHtml.rootAttrs}
           editable docPath={session.path ?? null}
           resumeFrom={resume?.state as PMEditorState | undefined} onLeave={handleEditorLeave}
           onEdit={handleLiveEdit} onViewReady={setLiveView} onStateChange={handleLiveStateChange} onLinkShortcut={bumpLinkRequest} onLinkOpen={handleLinkOpen} onHistoryEdge={handleHistoryEdge} onLinkHover={setHoveredLink} canOpenLink={canOpenLink} onError={onError}
         />
-        <StatusBar format={session.format} line={pos?.line} column={pos?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} />
+        <StatusBar format={session.format} line={pos?.line} column={pos?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} zoom={zoomLevel} />
       </>
     );
   }
@@ -1179,12 +1184,13 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
         {findBar}
         {replaceGuard}
         <LiveView
+          zoom={docZoom}
           key={`live-${doc.id}-${restoreGen}`}
           doc={live.doc} editable
           resumeFrom={resume?.state as PMEditorState | undefined} onLeave={handleEditorLeave}
           onEdit={handleLiveEdit} onViewReady={setLiveView} onStateChange={handleLiveStateChange} onLinkShortcut={bumpLinkRequest} onLinkOpen={handleLinkOpen} onHistoryEdge={handleHistoryEdge} onLinkHover={setHoveredLink} canOpenLink={canOpenLink} docPath={session.path ?? null} onError={onError}
         />
-        <StatusBar format={session.format} line={pos?.line} column={pos?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} />
+        <StatusBar format={session.format} line={pos?.line} column={pos?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} zoom={zoomLevel} />
       </>
     );
   }
@@ -1194,6 +1200,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
       {findBar}
       {replaceGuard}
       <CodeView
+        zoom={docZoom}
         key={`code-${doc.id}-${restoreGen}`} initialText={session.text} format={session.format} effectiveTheme={effectiveTheme}
         resumeFrom={resume?.state as CMEditorState | undefined} onLeave={handleEditorLeave}
         wrapLines={codeWrap}
@@ -1201,7 +1208,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
         onCursorChange={(line, column) => setCodeCursor({ line, column })}
         onLinkOpen={handleLinkOpen} onHistoryEdge={handleHistoryEdge} onLinkHover={setHoveredLink} canOpenLink={canOpenLink}
       />
-      <StatusBar format={session.format} line={codeCursor?.line} column={codeCursor?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} />
+      <StatusBar format={session.format} line={codeCursor?.line} column={codeCursor?.column} words={counts?.words} characters={counts?.characters} isSelection={counts?.isSelection} linkHint={linkHint} zoom={zoomLevel} />
     </>
   );
 });

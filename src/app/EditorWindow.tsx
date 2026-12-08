@@ -756,6 +756,8 @@ export function EditorWindow() {
                 outlineVisible={sidebarOpen && sidebarMode === 'outline'}
                 effectiveTheme={themeEffective}
                 codeWrap={codeWrap}
+                docZoom={zoom.docZoom}
+                zoomLevel={zoom.level}
                 onLiveWrapChange={reportLiveWrap}
                 modes={writingModes}
                 onSetWritingMode={setWritingMode}

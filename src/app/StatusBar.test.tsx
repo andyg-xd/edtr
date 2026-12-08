@@ -39,6 +39,18 @@ describe('StatusBar', () => {
     expect(c.querySelector('.status-bar-link')).toBeNull();
   });
 
+  it('shows the zoom level when the window is zoomed, with a spoken name', async () => {
+    const c = await render(<StatusBar format="markdown" zoom={125} />);
+    const z = c.querySelector('.status-bar-zoom');
+    expect(z?.textContent).toBe('125%');
+    expect(z?.getAttribute('aria-label')).toBe('Zoom 125%');
+  });
+
+  it('shows nothing about zoom at actual size, or when no level is given', async () => {
+    expect((await render(<StatusBar format="markdown" zoom={100} />)).querySelector('.status-bar-zoom')).toBeNull();
+    expect((await render(<StatusBar format="markdown" />)).querySelector('.status-bar-zoom')).toBeNull();
+  });
+
   it('renders the format label', async () => {
     const c = await render(<StatusBar format="markdown" />);
     expect(c.querySelector('.status-bar-format')?.textContent).toBe('Markdown');

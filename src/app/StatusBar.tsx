@@ -1,5 +1,6 @@
 import type { EditorFormat } from '../files/fileTypes';
 import type { LinkHint } from '../links/useLinkHint';
+import { ACTUAL_SIZE, formatZoom } from '../zoom/zoomLevels';
 
 const FORMAT_LABELS: Record<EditorFormat, string> = {
   markdown: 'Markdown',
@@ -38,6 +39,8 @@ interface StatusBarProps {
    * ⌘-click will do, the way a browser shows a hovered link's address.
    */
   linkHint?: LinkHint;
+  /** The window's zoom level in percent; shown only when it is not 100. */
+  zoom?: number;
 }
 
 /**
@@ -46,7 +49,7 @@ interface StatusBarProps {
  * Purely presentational; every view decides for itself whether it has a real
  * position or count to report (DocumentView).
  */
-export function StatusBar({ format, line, column, words, characters, isSelection, linkHint }: StatusBarProps) {
+export function StatusBar({ format, line, column, words, characters, isSelection, linkHint, zoom }: StatusBarProps) {
   const hasPosition = line !== undefined && column !== undefined;
   const hasCounts = words !== undefined && characters !== undefined;
   return (
@@ -59,6 +62,9 @@ export function StatusBar({ format, line, column, words, characters, isSelection
         <span className={`status-bar-link${linkHint.openable ? ' is-openable' : ''}`}>
           <span className="status-bar-link-url">{linkHint.url}</span> · {linkHint.action}
         </span>
+      )}
+      {zoom !== undefined && zoom !== ACTUAL_SIZE && (
+        <span className="status-bar-zoom" aria-label={`Zoom ${formatZoom(zoom)}`}>{formatZoom(zoom)}</span>
       )}
       <span className="status-bar-counts">
         {hasCounts && `${isSelection ? 'Selected: ' : ''}${words!.toLocaleString()} words · ${characters!.toLocaleString()} characters`}

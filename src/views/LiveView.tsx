@@ -57,6 +57,8 @@ interface LiveViewProps {
   resumeFrom?: EditorState;
   /** Hands over the editor's final state as it is torn down, so it can be resumed. */
   onLeave?: (state: EditorState) => void;
+  /** Document-only zoom (1 = actual size); the stylesheet zooms `.ProseMirror` by it. */
+  zoom?: number;
 }
 
 export function LiveView({
@@ -74,6 +76,7 @@ export function LiveView({
   onError,
   resumeFrom,
   onLeave,
+  zoom = 1,
 }: LiveViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const onEditRef = useRef(onEdit);
@@ -178,5 +181,5 @@ export function LiveView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return <div ref={host} className="live-view" />;
+  return <div ref={host} className="live-view" style={{ ['--edtr-doc-zoom' as string]: String(zoom) }} />;
 }

@@ -281,6 +281,18 @@ interface HtmlLiveViewProps {
   resumeFrom?: EditorState;
   /** Hands over the editor's final state as it is torn down, so it can be resumed. */
   onLeave?: (state: EditorState) => void;
+  /** Document-only zoom (1 = actual size), applied to the rendered page's root. */
+  zoom?: number;
+}
+
+/**
+ * Document-only zoom for HTML Live: CSS `zoom` on the rendered page's root,
+ * the only thing that reaches a file's own pixel sizes. Inline and important,
+ * so the file's stylesheet cannot override it. Clicks stay exact under it
+ * (measured in WebKit: project-docs/experiments/zoom-spike).
+ */
+function applyDocZoom(htmlEl: HTMLElement, zoom: number): void {
+  htmlEl.style.setProperty('zoom', String(zoom), 'important');
 }
 
 /**
@@ -294,9 +306,12 @@ interface HtmlLiveViewProps {
  */
 export function HtmlLiveView({
   doc, styleText, bodyAttrs = {}, rootAttrs = {},
-  editable = false, docPath = null, onEdit, onViewReady, onStateChange, onLinkShortcut, onLinkOpen, onLinkHover, canOpenLink, onHistoryEdge, onError, resumeFrom, onLeave,
+  editable = false, docPath = null, onEdit, onViewReady, onStateChange, onLinkShortcut, onLinkOpen, onLinkHover, canOpenLink, onHistoryEdge, onError, resumeFrom, onLeave, zoom = 1,
 }: HtmlLiveViewProps) {
   const host = useRef<HTMLDivElement>(null);
+  const htmlElRef = useRef<HTMLElement | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const onEditRef = useRef(onEdit); onEditRef.current = onEdit;
   const onViewReadyRef = useRef(onViewReady); onViewReadyRef.current = onViewReady;
   const onStateChangeRef = useRef(onStateChange); onStateChangeRef.current = onStateChange;
@@ -374,6 +389,8 @@ export function HtmlLiveView({
     applyAttrs(bodyEl, bodyAttrs);
     htmlEl.appendChild(bodyEl);
     shadow.appendChild(htmlEl);
+    htmlElRef.current = htmlEl;
+    applyDocZoom(htmlEl, zoomRef.current);
 
     const linkShortcut: Command = () => { onLinkShortcutRef.current?.(); return true; };
     const plugins = editable
@@ -498,6 +515,10 @@ export function HtmlLiveView({
     // Mount once per doc; the parent supplies a fresh key when the file changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (htmlElRef.current) applyDocZoom(htmlElRef.current, zoom);
+  }, [zoom]);
 
   return <div ref={host} className="html-live-view" />;
 }

@@ -50,6 +50,19 @@ export function themeExtensionFor(effective: EffectiveTheme): Extension {
  */
 export const wrapCompartment = new Compartment();
 
+/**
+ * Document-only zoom in Code view: the editor's font size relative to its
+ * normal size, set as an attribute on the editor element. CodeMirror re-measures
+ * on a font change, so clicks and the caret stay exact (measured in WebKit:
+ * project-docs/experiments/zoom-spike). Its own Compartment so a zoom change
+ * reconfigures in place.
+ */
+export const zoomCompartment = new Compartment();
+
+export function zoomExtensionFor(zoom: number): Extension {
+  return zoom === 1 ? [] : EditorView.editorAttributes.of({ style: `font-size: ${zoom}em` });
+}
+
 export function wrapExtensionFor(enabled: boolean): Extension {
   return enabled ? EditorView.lineWrapping : [];
 }
@@ -74,6 +87,7 @@ export function buildCodeViewExtensions(
   format: EditorFormat,
   effective: EffectiveTheme = 'light',
   wrap = true,
+  zoom = 1,
 ): Extension[] {
   return [
     lineNumbers(),
@@ -85,6 +99,7 @@ export function buildCodeViewExtensions(
     highlightSelectionMatches(),
     themeCompartment.of(themeExtensionFor(effective)),
     wrapCompartment.of(wrapExtensionFor(wrap)),
+    zoomCompartment.of(zoomExtensionFor(zoom)),
     EditorState.lineSeparator.of('\n'),
     languageExtension(format),
     // Find highlighting, installed at construction: a StateField cannot join a

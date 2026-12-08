@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { EditorState, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { buildCodeViewExtensions, themeCompartment, themeExtensionFor, wrapCompartment, wrapExtensionFor } from './codeViewExtensions';
+import {
+  buildCodeViewExtensions, themeCompartment, themeExtensionFor, wrapCompartment, wrapExtensionFor, zoomCompartment, zoomExtensionFor,
+} from './codeViewExtensions';
 import type { EditorFormat } from '../files/fileTypes';
 import type { EffectiveTheme } from '../settings/theme';
 import { codeLinkExtension } from '../links/codeLinks';
@@ -23,6 +25,8 @@ interface CodeViewProps {
   effectiveTheme: EffectiveTheme;
   /** Soft-wrap long lines. Display only; defaults to the app default (on). */
   wrapLines?: boolean;
+  /** Document-only zoom: the text size relative to normal (1). Display only. */
+  zoom?: number;
   onChange: (text: string) => void;
   /**
    * Fires with the caret's 1-based line/column on mount, and again after every
@@ -49,7 +53,7 @@ interface CodeViewProps {
  * remount, so cursor/selection/history survive a theme toggle.
  */
 export function CodeView({
-  initialText, format, effectiveTheme, wrapLines = true, onChange, onCursorChange, onViewReady, onLinkOpen, onLinkHover, canOpenLink, onHistoryEdge,
+  initialText, format, effectiveTheme, wrapLines = true, zoom = 1, onChange, onCursorChange, onViewReady, onLinkOpen, onLinkHover, canOpenLink, onHistoryEdge,
   resumeFrom, onLeave,
 }: CodeViewProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -69,6 +73,8 @@ export function CodeView({
   themeRef.current = effectiveTheme;
   const wrapRef = useRef(wrapLines);
   wrapRef.current = wrapLines;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
 
   useEffect(() => {
     if (!host.current) return;
@@ -79,7 +85,7 @@ export function CodeView({
       onCursorChangeRef.current(line.number, pos - line.from + 1);
     };
     const extensions = [
-      ...buildCodeViewExtensions(format, themeRef.current, wrapRef.current),
+      ...buildCodeViewExtensions(format, themeRef.current, wrapRef.current, zoomRef.current),
       // ⌘-click follows a link; everywhere else it still adds a cursor.
       codeLinkExtension(() => linkHandlers.current),
       // ⌘Z past the start of this view steps back across a view switch.
@@ -97,6 +103,7 @@ export function CodeView({
           StateEffect.reconfigure.of(extensions),
           themeCompartment.reconfigure(themeExtensionFor(themeRef.current)),
           wrapCompartment.reconfigure(wrapExtensionFor(wrapRef.current)),
+          zoomCompartment.reconfigure(zoomExtensionFor(zoomRef.current)),
         ] }).state
       : EditorState.create({ doc: initialText, extensions });
     const view = new EditorView({ parent: host.current, state });
@@ -126,6 +133,11 @@ export function CodeView({
       effects: wrapCompartment.reconfigure(wrapExtensionFor(wrapLines)),
     });
   }, [wrapLines]);
+
+  // Swap the zoom in place when it changes (no remount).
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: zoomCompartment.reconfigure(zoomExtensionFor(zoom)) });
+  }, [zoom]);
 
   return <div ref={host} className="code-view" />;
 }
