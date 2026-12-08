@@ -54,6 +54,7 @@ Edtr is signed and checked by Apple, so it opens normally with no security warni
 - **Outline.** The button at the far left of the window lists the file's headings. Click one to jump to it.
 - **Writing modes.** **Focus** fades everything except the paragraph you are on. **Typewriter** keeps the line you are typing near the middle of the window.
 - **Export.** Turn what you have open into a single web page you can send to anyone, pictures included, or save it as a PDF.
+- **Zoom.** Make the text bigger or smaller with **View → Zoom In** (⌘+) and **Zoom Out** (⌘−), from 50% to 300%, and go back with **Actual Size** (⌘0). Pictures and tables grow with the text. Turn on **View → Zoom Whole Window** to enlarge the toolbar, sidebar and status bar too. Each window keeps its own zoom, and new windows start at your last choice. The level shows at the bottom of the window whenever it is not 100%. Zoom is tested on the current version of macOS and may not behave correctly on older versions (macOS 13 and 14).
 - **Light and dark.** Pick **System**, **Light** or **Dark** at the top right. The word and character count sits at the bottom right.
 
 ### Keyboard shortcuts
@@ -67,6 +68,9 @@ Edtr is signed and checked by Apple, so it opens normally with no security warni
 | ⌘W | Close the window (Edtr asks first if there are unsaved changes) |
 | ⌘Z | Undo |
 | ⇧⌘Z | Redo |
+| ⌘+ (or ⌘=) | Zoom in |
+| ⌘− | Zoom out |
+| ⌘0 | Actual size |
 | ⌥⌘Z | Wrap long lines (in Live view, the code block the cursor is in) |
 | ⌘Return | Tick or untick the checklist item the cursor is in (Markdown Live view) |
 | ⌘B | Bold |
