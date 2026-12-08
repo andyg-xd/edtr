@@ -85,6 +85,22 @@ pub fn plan_close(win: Rect, applied_dx: i32, applied_dw: u32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn growth_scales_with_whole_window_zoom() {
+        // Under whole-window zoom the sidebar is drawn `zoom` times wider, so the
+        // window has to grow by that much for the document area to keep its width.
+        assert_eq!(sidebar_delta(2.0, 1.0), 400);
+        assert_eq!(sidebar_delta(2.0, 2.0), 800);
+        assert_eq!(sidebar_delta(1.0, 1.5), 300);
+    }
+
+    #[test]
+    fn a_missing_or_nonsense_zoom_grows_as_at_actual_size() {
+        assert_eq!(sidebar_delta(2.0, 0.0), 400);
+        assert_eq!(sidebar_delta(2.0, f64::NAN), 400);
+        assert_eq!(sidebar_delta(2.0, 9.0), 400);
+    }
     const WORK: Rect = Rect { x: 0, y: 31, w: 2560, h: 1351 }; // measured, spike 2026-08-26
 
     fn win(x: i32, w: u32) -> Rect { Rect { x, y: 100, w, h: 600 } }
@@ -188,6 +204,14 @@ pub struct SidebarGrowthState(pub Mutex<HashMap<String, (i32, u32)>>);
 /// constants are held to `tauri.conf.json`.
 pub const SIDEBAR_WIDTH_LOGICAL: f64 = 200.0;
 
+/// How far the window grows, in physical px, for the sidebar at this display
+/// `scale` and this window's whole-window `zoom` (page zoom; 1 when only the
+/// document is zoomed). A zoom outside the ladder's 0.5..=3 is treated as 1.
+pub fn sidebar_delta(scale: f64, zoom: f64) -> i32 {
+    let zoom = if (0.5..=3.0).contains(&zoom) { zoom } else { 1.0 };
+    (SIDEBAR_WIDTH_LOGICAL * zoom * scale).round() as i32
+}
+
 fn work_area_of(win: &WebviewWindow) -> Result<(Rect, f64), String> {
     let m = win
         .current_monitor()
@@ -215,6 +239,7 @@ fn rect_of(win: &WebviewWindow) -> Result<Rect, String> {
 pub fn set_sidebar_window_growth(
     window: WebviewWindow,
     open: bool,
+    zoom: Option<f64>,
     state: tauri::State<'_, SidebarGrowthState>,
 ) -> Result<String, String> {
     let label = window.label().to_string();
@@ -239,7 +264,7 @@ pub fn set_sidebar_window_growth(
     let (work, scale) = work_area_of(&window)?;
     let win_rect = rect_of(&window)?;
     let maximized = window.is_maximized().map_err(|e| e.to_string())?;
-    let delta = (SIDEBAR_WIDTH_LOGICAL * scale).round() as i32;
+    let delta = sidebar_delta(scale, zoom.unwrap_or(1.0));
 
     let (target, strategy) = plan_open(win_rect, work, delta, maximized);
     if matches!(strategy, GrowStrategy::Compressed) {

@@ -27,7 +27,7 @@ import { invoke } from '@tauri-apps/api/core';
  * including the automatic open when a folder arrives. Wiring it to the click
  * instead would have left that path silently not growing.
  */
-export function useSidebarOpen(hasFiles: boolean): [boolean, () => void] {
+export function useSidebarOpen(hasFiles: boolean, pageZoom = 1): [boolean, () => void] {
   const [open, setOpen] = useState(hasFiles);
   // A ref, not state: it must not cause a render of its own, and it is read
   // inside the effect below rather than driving it.
@@ -44,9 +44,13 @@ export function useSidebarOpen(hasFiles: boolean): [boolean, () => void] {
   // blocking the UI. `first` skips the initial mount: a window that starts
   // with its sidebar open was built at that size and must not be grown again.
   const first = useRef(true);
+  const pageZoomRef = useRef(pageZoom);
+  pageZoomRef.current = pageZoom;
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    void invoke('set_sidebar_window_growth', { open }).catch(() => {});
+    // Under whole-window zoom the sidebar is drawn wider, so the window grows by
+    // that much. Read through a ref: a zoom change alone must not resize anything.
+    void invoke('set_sidebar_window_growth', { open, zoom: pageZoomRef.current }).catch(() => {});
   }, [open]);
 
   const toggle = useCallback(() => {

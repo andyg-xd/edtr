@@ -24,8 +24,8 @@ afterEach(async () => {
 
 // A trivial host so the hook can be driven without mounting EditorWindow,
 // which would need the whole Tauri surface mocked to say anything at all.
-function Host({ hasFiles }: { hasFiles: boolean }) {
-  const [open, toggle] = useSidebarOpen(hasFiles);
+function Host({ hasFiles, pageZoom }: { hasFiles: boolean; pageZoom?: number }) {
+  const [open, toggle] = useSidebarOpen(hasFiles, pageZoom);
   return <button data-open={open ? 'yes' : 'no'} onClick={toggle}>x</button>;
 }
 
@@ -92,11 +92,21 @@ describe('useSidebarOpen', () => {
   it('asks the window to grow when the sidebar opens, and to shrink when it closes', async () => {
     const h = await render(false);
     await h.click();
-    expect(invokeMock).toHaveBeenCalledWith('set_sidebar_window_growth', { open: true });
+    expect(invokeMock).toHaveBeenCalledWith('set_sidebar_window_growth', { open: true, zoom: 1 });
 
     invokeMock.mockClear();
     await h.click();
-    expect(invokeMock).toHaveBeenCalledWith('set_sidebar_window_growth', { open: false });
+    expect(invokeMock).toHaveBeenCalledWith('set_sidebar_window_growth', { open: false, zoom: 1 });
+  });
+
+  it('under whole-window zoom, tells the window how zoomed its page is, so it grows by the zoomed sidebar', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    currentRoot = root;
+    await act(async () => root.render(<Host hasFiles={false} pageZoom={2} />));
+    await act(async () => { container!.querySelector('button')!.click(); });
+    expect(invokeMock).toHaveBeenCalledWith('set_sidebar_window_growth', { open: true, zoom: 2 });
   });
 
   it('resizes on the AUTOMATIC open too, not just a click', async () => {
@@ -104,7 +114,7 @@ describe('useSidebarOpen', () => {
     // this state would have left this case silently not growing.
     const h = await render(false);
     await h.setHasFiles(true);
-    expect(invokeMock).toHaveBeenCalledWith('set_sidebar_window_growth', { open: true });
+    expect(invokeMock).toHaveBeenCalledWith('set_sidebar_window_growth', { open: true, zoom: 1 });
   });
 
   it('still toggles when the window refuses to resize', async () => {

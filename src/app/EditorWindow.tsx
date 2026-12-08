@@ -648,7 +648,7 @@ export function EditorWindow() {
   // first render — before `read_folder` had returned — so a folder window
   // started closed and never reopened. See that hook for the full account.
   const hasFiles = Boolean(folderView) || docs.state.docs.length > 1;
-  const [sidebarOpen, toggleSidebar] = useSidebarOpen(hasFiles);
+  const [sidebarOpen, toggleSidebar] = useSidebarOpen(hasFiles, zoom.wholeWindow ? zoom.level / 100 : 1);
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>('files');
   // Reported up by the active DocumentView, which is the only component with
   // both the source and the live views. Reset per active doc by the callback

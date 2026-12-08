@@ -30,8 +30,13 @@
   color: var(--fg);
   border-radius: var(--radius-lg);
   padding: var(--space-7);
-  min-width: 320px;
+  /* Never wider or taller than the window: at 300% whole-window zoom an
+     800-point window is ~267 CSS px wide, and a clipped safety dialog hides a
+     button that decides whether work is kept. */
+  min-width: min(320px, calc(100vw - 2 * var(--space-6)));
   max-width: min(var(--dialog-width), calc(100vw - 2 * var(--space-6)));
+  max-height: calc(100vh - 2 * var(--space-6));
+  overflow: auto;
   box-shadow: 0 8px 32px var(--shadow);
 }
 
@@ -48,6 +53,7 @@
 
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
   justify-content: flex-end;
   margin-top: var(--space-6);
@@ -56,6 +62,7 @@
 /* Reload banner — external file change notification. */
 .reload-banner {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
@@ -73,6 +80,7 @@
 
 .reload-banner__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
   flex-shrink: 0;
