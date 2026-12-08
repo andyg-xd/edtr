@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
@@ -99,23 +99,70 @@ pub fn read_text_file(path: String) -> Result<LoadedFile, String> {
 #[tauri::command]
 pub fn write_text_file_atomic(path: String, text: String, meta: FileMeta) -> Result<(), String> {
     let bytes = encode(&text, meta);
-    let target = PathBuf::from(&path);
+    // Through a symlink, replace the file it points at, not the link itself.
+    let target = resolve_target(Path::new(&path));
     let dir = target
         .parent()
         .ok_or_else(|| "Invalid file path (no parent directory)".to_string())?;
 
     // Write to a temp file in the SAME directory, flush to disk, then rename
     // over the original — an atomic replace that can't leave a half-written file.
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)
+    // Asking for 0o666 lets the umask decide, so a new file gets the same
+    // permissions as any other new file rather than tempfile's owner-only 0o600.
+    let mut tmp = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666))
+        .tempfile_in(dir)
         .map_err(|e| format!("Could not create temp file: {e}"))?;
     tmp.write_all(&bytes)
         .map_err(|e| format!("Could not write file: {e}"))?;
     tmp.as_file()
         .sync_all()
         .map_err(|e| format!("Could not flush file: {e}"))?;
+    if target.exists() {
+        copy_metadata(&target, tmp.path());
+    }
     tmp.persist(&target)
         .map_err(|e| format!("Could not save file: {e}"))?;
     Ok(())
+}
+
+/// The file a save should replace: a symlink's target, or the path itself when
+/// it does not resolve (a new file, or a link whose target is gone).
+fn resolve_target(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(target_os = "macos")]
+mod copyfile_ffi {
+    use std::ffi::{c_char, c_int, c_void};
+    // <copyfile.h>. Not COPYFILE_STAT: it would also copy the old modification
+    // time, and a save must read as just modified.
+    pub const COPYFILE_ACL: u32 = 1 << 0;
+    pub const COPYFILE_XATTR: u32 = 1 << 2;
+    extern "C" {
+        pub fn copyfile(from: *const c_char, to: *const c_char, state: *mut c_void, flags: u32) -> c_int;
+    }
+}
+
+/// Give the replacement file the original's permissions, extended attributes
+/// (Finder tags and comments) and access list. Best effort: the content is
+/// what a save is for, so a failure here never fails the save.
+fn copy_metadata(from: &Path, to: &Path) {
+    if let Ok(meta) = std::fs::metadata(from) {
+        let _ = std::fs::set_permissions(to, meta.permissions());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        if let (Ok(f), Ok(t)) = (CString::new(from.as_os_str().as_bytes()), CString::new(to.as_os_str().as_bytes())) {
+            // SAFETY: both are valid NUL-terminated paths for the duration of
+            // the call, and a null state is documented as allowed.
+            unsafe {
+                copyfile_ffi::copyfile(f.as_ptr(), t.as_ptr(), std::ptr::null_mut(), copyfile_ffi::COPYFILE_ACL | copyfile_ffi::COPYFILE_XATTR);
+            }
+        }
+    }
 }
 
 /// Extensions Edtr lists in a folder sidebar (frozen design spec §6). NOT `txt`.
@@ -314,5 +361,125 @@ mod tests {
     fn read_folder_errors_on_missing_dir() {
         let err = read_folder("/no/such/folder/here".to_string()).unwrap_err();
         assert!(err.contains("Could not read folder"));
+    }
+
+    // -------------------------------------------------------------------------
+    // A save keeps the file's own metadata: permissions, extended attributes,
+    // and a symlink stays a symlink. The content is written exactly as before.
+    // -------------------------------------------------------------------------
+
+    #[cfg(target_os = "macos")]
+    mod keeps_metadata {
+        use super::super::*;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::path::Path;
+        use std::process::Command;
+
+        const LF: FileMeta = FileMeta { eol: Eol::Lf, had_bom: false };
+
+        fn save(path: &Path, text: &str) {
+            write_text_file_atomic(path.to_string_lossy().to_string(), text.to_string(), LF).expect("save");
+        }
+        fn mode(path: &Path) -> u32 {
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        }
+        fn xattr_get(path: &Path, name: &str) -> Option<String> {
+            let out = Command::new("xattr").args(["-p", name]).arg(path).output().unwrap();
+            out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        }
+        fn xattr_set(path: &Path, name: &str, value: &str) {
+            assert!(Command::new("xattr").args(["-w", name, value]).arg(path).status().unwrap().success());
+        }
+        fn temp_leftovers(dir: &Path) -> usize {
+            std::fs::read_dir(dir).unwrap().filter(|e| {
+                let n = e.as_ref().unwrap().file_name().to_string_lossy().to_string();
+                n.starts_with(".tmp")
+            }).count()
+        }
+
+        #[test]
+        fn save_keeps_the_files_permissions() {
+            for m in [0o644, 0o640, 0o755] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("note.md");
+                std::fs::write(&path, b"before\n").unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m)).unwrap();
+                save(&path, "after\n");
+                assert_eq!(std::fs::read(&path).unwrap(), b"after\n");
+                assert_eq!(mode(&path), m, "mode {m:o} kept");
+            }
+        }
+
+        #[test]
+        fn save_keeps_a_read_only_file_read_only() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("note.md");
+            std::fs::write(&path, b"before\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+            save(&path, "after\n");
+            assert_eq!(std::fs::read(&path).unwrap(), b"after\n");
+            assert_eq!(mode(&path), 0o444);
+        }
+
+        #[test]
+        fn save_as_a_new_file_gets_the_default_permissions() {
+            let dir = tempfile::tempdir().unwrap();
+            let probe = dir.path().join("probe");
+            std::fs::File::create(&probe).unwrap();
+            let default = mode(&probe);
+            let path = dir.path().join("new.md");
+            save(&path, "fresh\n");
+            assert_eq!(mode(&path), default, "same as any newly created file");
+            assert_ne!(mode(&path), 0o600, "not owner-only, unless this machine's default is");
+        }
+
+        #[test]
+        fn save_keeps_extended_attributes() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("note.md");
+            std::fs::write(&path, b"before\n").unwrap();
+            xattr_set(&path, "com.edtr.test", "kept");
+            let tags = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><array><string>Red\n6</string></array></plist>";
+            xattr_set(&path, "com.apple.metadata:_kMDItemUserTags", tags);
+            let tags_before = xattr_get(&path, "com.apple.metadata:_kMDItemUserTags");
+            save(&path, "after\n");
+            assert_eq!(xattr_get(&path, "com.edtr.test").as_deref(), Some("kept"));
+            assert_eq!(xattr_get(&path, "com.apple.metadata:_kMDItemUserTags"), tags_before);
+        }
+
+        #[test]
+        fn save_through_a_symlink_writes_the_real_file() {
+            let a = tempfile::tempdir().unwrap();
+            let b = tempfile::tempdir().unwrap();
+            let real = a.path().join("real.md");
+            let link = b.path().join("link.md");
+            std::fs::write(&real, b"before\n").unwrap();
+            symlink(&real, &link).unwrap();
+            save(&link, "after\n");
+            assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "still a link");
+            assert_eq!(std::fs::read(&real).unwrap(), b"after\n");
+            assert_eq!(temp_leftovers(a.path()) + temp_leftovers(b.path()), 0);
+        }
+
+        #[test]
+        fn save_through_a_dangling_symlink_still_saves() {
+            let dir = tempfile::tempdir().unwrap();
+            let link = dir.path().join("link.md");
+            symlink(dir.path().join("gone.md"), &link).unwrap();
+            save(&link, "after\n");
+            assert_eq!(std::fs::read(&link).unwrap(), b"after\n");
+        }
+
+        #[test]
+        fn save_does_not_backdate_the_file() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("note.md");
+            std::fs::write(&path, b"before\n").unwrap();
+            let year_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(365 * 24 * 3600);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(year_ago).unwrap();
+            save(&path, "after\n");
+            let age = std::fs::metadata(&path).unwrap().modified().unwrap().elapsed().unwrap_or_default();
+            assert!(age < std::time::Duration::from_secs(60), "modified just now, not a year ago");
+        }
     }
 }
