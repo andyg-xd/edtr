@@ -82,6 +82,15 @@ describe('blockquote write-back keeps untouched lines as written', () => {
     expect(afterEdit('> a\n>\n>  b\n', edit)).toBe('> a\n>\n>  b\n>\n>  c\n');
   });
 
+  it('gives a child after a deleted one its own line prefix, not the deleted child\'s', () => {
+    expect(afterEdit('> a\n>\n>  b\n>\n> c\n', deleteParagraph('b'))).toBe('> a\n>\n> c\n');
+  });
+
+  it('gives an inserted child its previous neighbour\'s line prefix and keeps the next child\'s own', () => {
+    const edit = (state: EditorState) => state.tr.insert(state.doc.resolve(posOfText(state.doc, 'b')).after(), paragraph('z'));
+    expect(afterEdit('> a\n>\n>  b\n>\n> c\n', edit)).toBe('> a\n>\n>  b\n>\n>  z\n>\n> c\n');
+  });
+
   it('edits one paragraph and deletes the last child', () => {
     const edit = (state: EditorState) => {
       const tr = replaceText('one', 'uno')(state);
@@ -124,6 +133,17 @@ describe('blockquote write-back keeps untouched lines as written', () => {
   it('deletes the first child of a nested quote and keeps the next child\'s line', () => {
     const src = '- lead\n\n> top\n>\n> >  gone\n> >\n> > * x\n> > * y\n';
     expect(afterEdit(src, deleteParagraph('gone'))).toBe('- lead\n\n> top\n>\n> > * x\n> > * y\n');
+  });
+
+  it('inserts at the start of a nested quote and keeps the nested quote\'s untouched line', () => {
+    const src = '- lead\n\n>  top\n>\n> > aa\n';
+    const edit = (state: EditorState) => state.tr.insert(state.doc.resolve(posOfText(state.doc, 'aa')).before(), paragraph('z'));
+    expect(afterEdit(src, edit)).toBe('- lead\n\n>  top\n>\n> > z\n> >\n> > aa\n');
+  });
+
+  it('deletes the first child of a nested quote and keeps the next child\'s exact line', () => {
+    const src = '- lead\n\n>  top\n>\n> > gone\n> >\n>  > * x\n>  > * y\n';
+    expect(afterEdit(src, deleteParagraph('gone'))).toBe('- lead\n\n>  top\n>\n>  > * x\n>  > * y\n');
   });
 
   it('re-serializes a nested quote it cannot patch under the outer quote\'s prefix', () => {
