@@ -4,6 +4,7 @@ import { alignNodes } from './alignNodes';
 import { type BlockRun, end, layoutRun, onRunFirstLine, start } from './layoutRun';
 import { patchList } from './patchList';
 import { patchQuote } from './patchQuote';
+import { patchTable } from './patchTable';
 import { linePrefix, prefixLines } from './source';
 import type { MdNode, RewriteCtx } from './types';
 
@@ -24,6 +25,8 @@ function patchChild(next: PMNode, base: PMNode, md: MdNode, ctx: RewriteCtx, out
     case 'bulletList':
     case 'orderedList':
       return patchList(next, base, md, ctx, outer);
+    case 'table':
+      return patchTable(next, base, md, ctx, outer);
     default:
       return null;
   }

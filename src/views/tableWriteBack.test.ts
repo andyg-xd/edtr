@@ -41,7 +41,7 @@ describe('table write-back (no beautify)', () => {
     expect(writeBack(docFor(src), src, new Set(), flavor)).toBe(src);
   });
 
-  it('editing a cell re-serializes only the table; neighbors byte-identical', () => {
+  it('editing a cell rewrites only that cell; the rest of the table and its neighbors byte-identical', () => {
     const src = '# T\n\n| Name  | Age |\n| :---- | --: |\n| Bob   | 30  |\n\nEnd.\n';
     const flavor = detectFlavor(src, 'markdown');
     const base = docFor(src);
@@ -49,10 +49,7 @@ describe('table write-back (no beautify)', () => {
     const pos = posOfText(state.doc, 'Bob') + 'Bob'.length; // end of "Bob"
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, pos)).insertText('by', pos)); // Bob -> Bobby
     const out = writeBack(state.doc, src, getDirtyBlockIds(state), flavor, base);
-    expect(out.startsWith('# T\n\n')).toBe(true);   // heading byte-identical
-    expect(out.endsWith('\n\nEnd.\n')).toBe(true);  // trailing block + newline byte-identical
-    expect(out).toContain('Bobby');                 // the edit landed
-    expect(out).toContain('| Name | Age |');        // table re-serialized canonically
+    expect(out).toBe('# T\n\n| Name  | Age |\n| :---- | --: |\n| Bobby   | 30  |\n\nEnd.\n');
   });
 });
 

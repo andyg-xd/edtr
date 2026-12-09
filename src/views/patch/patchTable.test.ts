@@ -1,0 +1,258 @@
+import { describe, it, expect } from 'vitest';
+import { EditorState, TextSelection, type Command } from 'prosemirror-state';
+import type { Node as PMNode } from 'prosemirror-model';
+import { liveSchema } from '../liveSchema';
+import { buildLiveDoc } from '../liveModel';
+import { blockIdentityPlugin } from '../blockIdentity';
+import { dirtyTrackingPlugin, getDirtyBlockIds } from '../dirtyTracking';
+import { writeBack } from '../ViewSync';
+import { detectFlavor } from '../../doc/flavor';
+import { parseMarkdownAst } from '../../doc/parse';
+import { addColumn, addRow, deleteColumn, deleteRow, setColumnAlign } from '../../commands/markdownTableCommands';
+import { patchContainer } from './patchContainer';
+import { verifyInContext } from './verify';
+
+type Step = (state: EditorState) => EditorState;
+
+function docFor(src: string): PMNode {
+  const r = buildLiveDoc(src);
+  if (!r.ok) throw new Error('degraded');
+  return r.doc;
+}
+
+// A text node that is exactly `needle` wins over one that merely contains it (`3` is also in `13`).
+function posOfText(doc: PMNode, needle: string): number {
+  let pos = -1;
+  doc.descendants((node, p) => {
+    if (pos === -1 && node.isText && node.text === needle) pos = p;
+  });
+  doc.descendants((node, p) => {
+    if (pos === -1 && node.isText && node.text?.includes(needle)) pos = p + node.text.indexOf(needle);
+  });
+  if (pos === -1) throw new Error(`text not found: ${needle}`);
+  return pos;
+}
+
+// The cursor inside `needle`, then a real table command, as the toolbar runs it.
+const cmdAt = (needle: string, cmd: Command): Step => (state) => {
+  const s = state.apply(state.tr.setSelection(TextSelection.create(state.doc, posOfText(state.doc, needle) + 1)));
+  let out = s;
+  if (!cmd(s, (tr) => { out = s.apply(tr); })) throw new Error(`command refused at ${needle}`);
+  return out;
+};
+
+const replaceText = (needle: string, text: string): Step => (state) => {
+  const pos = posOfText(state.doc, needle);
+  return state.apply(state.tr.insertText(text, pos, pos + needle.length));
+};
+
+// Typing at the cursor, as after a command that moved it into a new cell.
+const type = (text: string): Step => (state) => state.apply(state.tr.insertText(text));
+
+function edited(src: string, steps: Step[]) {
+  const base = docFor(src);
+  let next = EditorState.create({ doc: base, schema: liveSchema, plugins: [blockIdentityPlugin(), dirtyTrackingPlugin()] });
+  for (const step of steps) next = step(next);
+  return { base, next };
+}
+
+function afterEdit(src: string, ...steps: Step[]): string {
+  const { base, next } = edited(src, steps);
+  return writeBack(next.doc, src, getDirtyBlockIds(next), detectFlavor(src, 'markdown'), base);
+}
+
+// The container patcher's own output for top-level block `index`, so a result today's rewrite also gives is proven ours.
+function patched(src: string, index: number, ...steps: Step[]): string | null {
+  const { base, next } = edited(src, steps);
+  const baseBlock = base.child(index);
+  const ctx = {
+    baseline: src,
+    from: baseBlock.attrs.srcFrom as number,
+    to: baseBlock.attrs.srcTo as number,
+    flavor: detectFlavor(src, 'markdown'),
+    docPath: null,
+    ast: () => parseMarkdownAst(src),
+  };
+  return patchContainer(next.doc.child(index), baseBlock, ctx);
+}
+
+const T = '| Name   | Qty |\n|:-------|----:|\n| apple  |   3 |\n| pear   |  12 |\n';
+
+describe('patchTable: the brief', () => {
+  it('edits one cell and keeps its padding', () => {
+    expect(afterEdit(T, replaceText('apple', 'apricot'))).toBe(T.replace('| apple  |   3 |', '| apricot  |   3 |'));
+  });
+
+  it("adds a row in its neighbour's padding", () => {
+    expect(afterEdit(T, cmdAt('pear', addRow('below')))).toBe(T + '|    |   |\n');
+  });
+
+  it('deletes a row', () => {
+    expect(afterEdit(T, cmdAt('apple', deleteRow))).toBe(T.replace('| apple  |   3 |\n', ''));
+  });
+
+  it("changes one column's alignment only in the delimiter row", () => {
+    expect(afterEdit(T, cmdAt('Name', setColumnAlign('center')))).toBe(T.replace('|:-------|', '|:------:|'));
+  });
+
+  it('adds a column', () => {
+    expect(afterEdit(T, cmdAt('Qty', addColumn('right')))).toBe(
+      '| Name   | Qty |  |\n|:-------|----:|---|\n| apple  |   3 |  |\n| pear   |  12 |  |\n',
+    );
+  });
+
+  it('deletes a column', () => {
+    expect(afterEdit(T, cmdAt('Name', deleteColumn))).toBe('| Qty |\n|----:|\n|   3 |\n|  12 |\n');
+  });
+
+  it('deletes the header row', () => {
+    expect(afterEdit(T, cmdAt('Name', deleteRow))).toBe('| apple  |   3 |\n|:-------|----:|\n| pear   |  12 |\n');
+  });
+
+  it('escapes a pipe typed into a cell', () => {
+    const out = afterEdit(T, replaceText('apple', 'a|b'));
+    expect(out).toBe(T.replace('| apple  |   3 |', '| a\\|b  |   3 |'));
+    const { base, next } = edited(T, [replaceText('apple', 'a|b')]);
+    const ctx = {
+      baseline: T,
+      from: base.child(0).attrs.srcFrom as number,
+      to: base.child(0).attrs.srcTo as number,
+      flavor: detectFlavor(T, 'markdown'),
+      docPath: null,
+      ast: () => parseMarkdownAst(T),
+    };
+    expect(verifyInContext(out.slice(ctx.from, out.length - (T.length - ctx.to)), next.doc.child(0), ctx)).toBe(true);
+  });
+
+  it('keeps a table without edge pipes', () => {
+    expect(afterEdit('Name | Qty\n--- | ---\napple | 3\n', replaceText('3', '4'))).toBe('Name | Qty\n--- | ---\napple | 4\n');
+  });
+
+  it('keeps a table at the end of the file without a trailing newline', () => {
+    const src = T.slice(0, -1);
+    expect(afterEdit(src, replaceText('12', '13'))).toBe(src.replace('|  12 |', '|  13 |'));
+  });
+});
+
+describe('patchTable: rows', () => {
+  it("an edited row next to a deleted one keeps its own padding, not the deleted row's", () => {
+    expect(afterEdit(T, cmdAt('apple', deleteRow), replaceText('pear', 'peach'))).toBe(
+      '| Name   | Qty |\n|:-------|----:|\n| peach   |  12 |\n',
+    );
+  });
+
+  it('a row added under the header copies the header row and the delimiter stays put', () => {
+    expect(afterEdit(T, cmdAt('Name', addRow('below')))).toBe(
+      '| Name   | Qty |\n|:-------|----:|\n|    |  |\n| apple  |   3 |\n| pear   |  12 |\n',
+    );
+  });
+
+  it('a row added above copies the row before it', () => {
+    expect(afterEdit(T, cmdAt('pear', addRow('above')))).toBe(
+      '| Name   | Qty |\n|:-------|----:|\n| apple  |   3 |\n|   |    |\n| pear   |  12 |\n',
+    );
+  });
+
+  it('a row added under a header-only table goes after the delimiter row', () => {
+    expect(afterEdit('| a | b |\n|:--|--:|\n', cmdAt('a', addRow('below')))).toBe('| a | b |\n|:--|--:|\n|  |  |\n');
+  });
+
+  it('a row with more cells than the header keeps its extra cell', () => {
+    const src = '| a | b |\n|---|---|\n| c | d |  e  |\n';
+    expect(afterEdit(src, replaceText('c', 'cc'))).toBe('| a | b |\n|---|---|\n| cc | d |  e  |\n');
+  });
+
+  it('keeps an escaped pipe and code in an untouched cell of an edited row', () => {
+    const src = '| a | b |\n|---|---|\n| `x\\|y`  | z |\n';
+    expect(afterEdit(src, replaceText('z', 'zz'))).toBe('| a | b |\n|---|---|\n| `x\\|y`  | zz |\n');
+  });
+
+  it('keeps trailing spaces after the last pipe of an untouched row', () => {
+    const src = '| a | b |  \n|---|---|\t\n| c | d |   \n| e | f |\n';
+    expect(afterEdit(src, replaceText('f', 'g'))).toBe('| a | b |  \n|---|---|\t\n| c | d |   \n| e | g |\n');
+  });
+});
+
+describe('patchTable: columns', () => {
+  it("a column added next to an empty cell keeps that cell's padding in its own column", () => {
+    const src = '| a | b    |\n|---|------|\n| x |      |\n| y | z    |\n';
+    expect(afterEdit(src, cmdAt('a', addColumn('right')))).toBe(
+      '| a |  | b    |\n|---|---|------|\n| x |  |      |\n| y |  | z    |\n',
+    );
+  });
+
+  it('a column added on the left takes its delimiter spacing from the column after it', () => {
+    const src = '| a  |b |\n| :-- |--- |\n| c  |d |\n';
+    expect(afterEdit(src, cmdAt('a', addColumn('left')))).toBe('|  | a  |b |\n| --- | :-- |--- |\n|  | c  |d |\n');
+  });
+
+  it('typing into a new column writes it with one space each side', () => {
+    expect(afterEdit(T, cmdAt('Qty', addColumn('right')), type('Note'))).toBe(
+      '| Name   | Qty | Note |\n|:-------|----:|---|\n| apple  |   3 |  |\n| pear   |  12 |  |\n',
+    );
+  });
+
+  it('a delimiter too narrow for its new alignment grows to keep one dash', () => {
+    const src = '| a | b |\n|-|-|\n| c | d |\n';
+    expect(afterEdit(src, cmdAt('a', setColumnAlign('center')))).toBe('| a | b |\n|:-:|-|\n| c | d |\n');
+  });
+
+  it('a right-aligned column set back to none keeps its width', () => {
+    expect(afterEdit(T, cmdAt('Qty', setColumnAlign(null)))).toBe(T.replace('|----:|', '|-----|'));
+  });
+
+  it('a column added to a table without edge pipes', () => {
+    expect(afterEdit('Name | Qty\n--- | :--\napple | 3\n', cmdAt('Name', addColumn('right')))).toBe(
+      'Name |  | Qty\n--- |--- | :--\napple |  | 3\n',
+    );
+  });
+});
+
+describe('patchTable: edge pipes', () => {
+  it('a row added to a table without edge pipes gets a pipe only where an empty cell meets the edge', () => {
+    expect(afterEdit('Name | Qty\n--- | ---\napple | 3\n', cmdAt('apple', addRow('below')))).toBe(
+      'Name | Qty\n--- | ---\napple | 3\n| | |\n',
+    );
+  });
+
+  it('a column added on the left of a table without edge pipes opens each row with a pipe', () => {
+    expect(afterEdit('Name | Qty\n--- | :--\napple | 3\n', cmdAt('Name', addColumn('left')))).toBe(
+      '|  |Name | Qty\n--- |--- | :--\n|  |apple | 3\n',
+    );
+  });
+
+  it('two column changes before one save keep the surviving columns as written', () => {
+    const src = '| a | b  | c   |\n|:--|:--:|---:|\n| d | e  | f   |\n';
+    expect(afterEdit(src, cmdAt('a', deleteColumn), cmdAt('c', addColumn('right')))).toBe(
+      '| b  | c   |  |\n|:--:|---:|---|\n| e  | f   |  |\n',
+    );
+  });
+});
+
+describe('patchTable: inside other containers', () => {
+  const QUOTED = '> | a  | b |\n> |:---|---|\n> | c  | d |\n';
+
+  it('a row added in a quoted table takes its neighbour\'s quote marker', () => {
+    expect(afterEdit(QUOTED, cmdAt('c', addRow('below')))).toBe(QUOTED + '> |   |  |\n');
+  });
+
+  it('deleting the header of a quoted table keeps the delimiter line as written', () => {
+    expect(afterEdit(QUOTED, cmdAt('a', deleteRow))).toBe('> | c  | d |\n> |:---|---|\n');
+  });
+
+  it('a row added to a quoted table inside a list item takes its neighbour\'s indent and marker', () => {
+    const src = '- x\n\n  > | a  | b |\n  > |----|---|\n  > | c  | d |\n';
+    expect(afterEdit(src, cmdAt('c', addRow('below')))).toBe(src + '  > |   |  |\n');
+  });
+
+  it('an edited cell in a table inside a list item keeps the indent and padding', () => {
+    const src = '- item\n\n  | a | b  |\n  |---|----|\n  | c | d  |\n';
+    expect(afterEdit(src, replaceText('d', 'dd'))).toBe('- item\n\n  | a | b  |\n  |---|----|\n  | c | dd  |\n');
+  });
+});
+
+describe('patchTable: the patcher wrote it', () => {
+  it('returns the patched table for an alignment change', () => {
+    expect(patched(T, 0, cmdAt('Name', setColumnAlign('center')))).toBe(T.replace('|:-------|', '|:------:|').slice(0, -1));
+  });
+});

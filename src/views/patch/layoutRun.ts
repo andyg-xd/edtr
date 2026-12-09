@@ -29,14 +29,15 @@ export function onRunFirstLine(baseline: string, run: BlockRun, md: MdNode): boo
  * the next child's lead. An inserted child takes its owner's lead: its
  * nearest original neighbour, previous else next. `body` gives each emitted
  * child's text from its own start, told its owner; null aborts the run.
- * `lastGap` separates children when the run has no gap of its own to copy.
+ * `lastGap` separates children when the run has no gap of its own to copy;
+ * as a function, it gives the separator before every emitted child after the first.
  */
 export function layoutRun(
   steps: readonly AlignStep[],
   mdChildren: MdNode[],
   baseline: string,
   run: BlockRun,
-  lastGap: string,
+  lastGap: string | ((n: number) => string),
   body: (step: EmitStep, n: number, owner: number | null) => string | null,
 ): string | null {
   const items = steps.filter((step): step is EmitStep => step.kind !== 'delete');
@@ -57,13 +58,13 @@ export function layoutRun(
     for (let k = n; k >= 0 && k < items.length; k += dir) if (origOf(k) !== null) return origOf(k);
     return null;
   };
-  const gapBefore = (n: number): string => {
+  const gapBefore = (n: number, fallback: string): string => {
     const before = nearestOrig(n - 1, -1);
     if (before !== null && before + 1 < mdChildren.length) return gapAfter(before);
     const after = nearestOrig(n, 1);
     if (after !== null && after > 0) return gapAfter(after - 1);
     if (before !== null && before > 0) return gapAfter(before - 1);
-    return lastGap;
+    return fallback;
   };
   const ownerOf = (n: number) => origOf(n) ?? nearestOrig(n - 1, -1) ?? nearestOrig(n + 1, 1);
   const leadOf = (n: number): string => {
@@ -71,10 +72,12 @@ export function layoutRun(
     return owner === null ? run.contPrefix : lead(owner);
   };
 
+  const separator = typeof lastGap === 'function' ? lastGap : (n: number) => gapBefore(n, lastGap);
+
   let out = '';
   for (let n = 0; n < items.length; n++) {
     if (n > 0) {
-      out += gapBefore(n) + leadOf(n);
+      out += separator(n) + leadOf(n);
     } else if (origOf(0) === 0) {
       out += baseline.slice(run.from, start(mdChildren[0]));
     } else {

@@ -1,6 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import { patchList } from './patchList';
 import { patchQuote } from './patchQuote';
+import { patchTable } from './patchTable';
 import { findNodeAt, linePrefix } from './source';
 import { verifyInContext } from './verify';
 import type { RewriteCtx } from './types';
@@ -16,8 +17,10 @@ function patch(block: PMNode, baseBlock: PMNode, ctx: RewriteCtx): string | null
       const md = findNodeAt(ctx.ast(), ctx.from, ctx.to);
       return md && patchList(block, baseBlock, md, ctx, linePrefix(ctx.baseline, md.position.start.offset));
     }
-    case 'table':
-      return null;
+    case 'table': {
+      const md = findNodeAt(ctx.ast(), ctx.from, ctx.to);
+      return md && patchTable(block, baseBlock, md, ctx, linePrefix(ctx.baseline, md.position.start.offset));
+    }
     default:
       return null;
   }

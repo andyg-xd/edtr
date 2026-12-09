@@ -132,7 +132,7 @@ function alignDelim(align: string | null): string {
 
 /** Serialize a table cell's inline content to GFM: reuse the inline serializers,
  *  render a hard break as <br>, then escape every pipe (GFM unescapes \| in cells). */
-function serializeTableCell(cell: PMNode, flavor: FlavorProfile): string {
+export function serializeTableCell(cell: PMNode, flavor: FlavorProfile): string {
   let out = '';
   cell.forEach((child) => {
     if (child.type.name === 'image') out += serializeImage(child);
