@@ -4,6 +4,7 @@ import { alignChildren } from './align';
 import { type EmitStep, end, layoutRun, lineStart, start } from './layoutRun';
 import { patchBlocks } from './patchBlocks';
 import { sameContent } from './sameContent';
+import { textSimilarity } from './similarity';
 import { prefixLines } from './source';
 import type { MdNode, RewriteCtx } from './types';
 
@@ -75,11 +76,13 @@ export function patchList(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Rew
 
   const head = (i: number): string | null =>
     items[i].children?.length ? baseline.slice(start(items[i]), start(items[i].children[0])) : null;
-  // The prefix of an item's built lines; its own second line's when that lines up with `newHead`.
+  // The item's own lead; on the list's first line, the enclosing containers' prefix.
+  const lead = (i: number) => (i === 0 ? outer : baseline.slice(lineStart(baseline, start(items[i])), start(items[i])));
+  // The prefix of an item's built lines: its lead padded to its content column, or its own second line's.
   const contPrefix = (i: number, newHead: string): string | null => {
     const marker = markerOf(newHead);
     if (marker === null) return null;
-    const built = outer + marker.replace(/[^\t]/g, ' ');
+    const built = lead(i) + marker.replace(/[^\t]/g, ' ');
     const own = markerOf(head(i) ?? '') === marker ? ownContinuation(baseline, items[i], columns(built)) : null;
     return own !== null && quoteMarks(own) === quoteMarks(built) ? own : built;
   };
@@ -94,7 +97,13 @@ export function patchList(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Rew
 
   const numberFor = numbering(md, block, baseline);
   let prev: number | null = null;
-  const steps = alignChildren(baseBlock.content.content, block.content.content, (a, b) => sameContent(a, b), (a, b) => a.type === b.type);
+  const steps = alignChildren(
+    baseBlock.content.content,
+    block.content.content,
+    (a, b) => sameContent(a, b),
+    (a, b) => a.type === b.type,
+    textSimilarity,
+  );
   const lastGap = items.length > 1 ? baseline.slice(end(items[0]), lineStart(baseline, start(items[1]))) : '\n';
 
   const body = layoutRun(steps, items, baseline, { from: start(md), outer, contPrefix: outer }, lastGap, (step, n, owner) => {

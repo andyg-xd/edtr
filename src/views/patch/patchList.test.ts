@@ -101,6 +101,12 @@ const splitAfter = (needle: string, text: string): Edit => (state) => {
   return tr.insertText(text, s.selection.from);
 };
 
+// A new last paragraph inside the item that holds `needle`.
+const appendParagraph = (needle: string, text: string): Edit => (state) => {
+  const { $pos, d } = itemDepth(state, needle);
+  return state.tr.insert($pos.after(d) - 1, liveSchema.nodes.paragraph.create(null, liveSchema.text(text)));
+};
+
 const tick = (needle: string): Edit => (state) => {
   const { $pos, d } = itemDepth(state, needle);
   return state.tr.setNodeAttribute($pos.before(d), 'checked', true);
@@ -237,5 +243,48 @@ describe('list write-back gives every item its own line', () => {
     const item = ctx.ast().children[0].children[0];
     expect(item.type).toBe('listItem');
     expect(patchList(block, block, item, ctx, '')).toBeNull();
+  });
+});
+
+describe('list write-back pairs an edited item with itself, not a deleted neighbour', () => {
+  it('keeps an edited item\'s nested list when the item before it is deleted', () => {
+    const src = L + '* one\n* two\n* three\n  + keep   x\n  +  y\n';
+    expect(afterEdit(src, deleteItem('two'), replaceText('three', 'tres'))).toBe(L + '* one\n* tres\n  + keep   x\n  +  y\n');
+  });
+
+  it('keeps an edited item\'s own spacing when the item before it is deleted', () => {
+    expect(afterEdit(L + '* one\n*  two\n*   three\n', deleteItem('two'), replaceText('three', 'threes'))).toBe(
+      L + '* one\n*   threes\n',
+    );
+  });
+
+  it('writes a retyped item as new, in its neighbour\'s style, when the item before it is deleted', () => {
+    expect(afterEdit(L + '* one\n*  two\n*   three\n', deleteItem('two'), replaceText('three', 'tres'))).toBe(
+      L + '* one\n* tres\n',
+    );
+  });
+
+  it('keeps an edited item\'s own checkbox when the item before it is deleted', () => {
+    expect(afterEdit(L + '* [ ] one\n* [ ] two\n* [X] three\n', deleteItem('two'), replaceText('three', 'threes'))).toBe(
+      L + '* [ ] one\n* [X] threes\n',
+    );
+  });
+
+  it('gives the start number to an edited item that becomes first', () => {
+    expect(afterEdit('9. one\n10. two\n    more\n', deleteItem('one'), replaceText('two', 'deux'))).toBe('9. deux\n    more\n');
+  });
+
+  it('keeps an edited item\'s own number in a list numbered its own way', () => {
+    expect(afterEdit('3. one\n7. two\n9. three\n', deleteItem('two'), replaceText('three', 'threes'))).toBe('3. one\n9. threes\n');
+  });
+});
+
+describe('list write-back builds an item\'s new lines from its own line', () => {
+  it('puts a new paragraph at an indented item\'s content column', () => {
+    expect(afterEdit(L + '* one\n *   two\n', appendParagraph('two', 'p2'))).toBe(L + '* one\n *   two\n\n     p2\n');
+  });
+
+  it('puts a new paragraph at the content column of an item in a quote', () => {
+    expect(afterEdit(L + '>  * one\n> * two\n', appendParagraph('two', 'p2'))).toBe(L + '>  * one\n> * two\n>\n>   p2\n');
   });
 });

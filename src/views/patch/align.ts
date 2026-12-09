@@ -53,38 +53,47 @@ function walk<T>(
   gap([b0 + runBase, b1], [n0 + runNext, n1])
 }
 
+const SIMILAR = 0.5
+
 /**
  * Pairs `base` with `next` in order: equal children are kept; within each
  * run of unequal ones, children that `pairable` allows are paired as a
- * change, and the rest are deleted and inserted.
+ * change, and the rest are deleted and inserted. With a `score`, a run
+ * first pairs, in order, the children that score as similar; what is left
+ * between them is paired by position only when both sides have the same
+ * count, so an edit next to a deletion is not taken for the deleted child.
  */
 export function alignChildren<T>(
   base: readonly T[],
   next: readonly T[],
   same: (a: T, b: T) => boolean,
   pairable: (a: T, b: T) => boolean = () => true,
+  score?: (a: T, b: T) => number,
 ): AlignStep[] {
   const steps: AlignStep[] = []
-  walk(
-    base,
-    next,
-    [0, base.length],
-    [0, next.length],
-    same,
-    (i, j) => steps.push({ kind: 'keep', base: i, next: j }),
-    (b, n) =>
-      walk(
-        base,
-        next,
-        b,
-        n,
-        pairable,
-        (i, j) => steps.push({ kind: 'change', base: i, next: j }),
-        ([d0, d1], [i0, i1]) => {
-          for (let k = d0; k < d1; k++) steps.push({ kind: 'delete', base: k })
-          for (let k = i0; k < i1; k++) steps.push({ kind: 'insert', next: k })
-        },
-      ),
-  )
+  const replace = ([d0, d1]: Span, [i0, i1]: Span) => {
+    for (let k = d0; k < d1; k++) steps.push({ kind: 'delete', base: k })
+    for (let k = i0; k < i1; k++) steps.push({ kind: 'insert', next: k })
+  }
+  const pairInOrder = (b: Span, n: Span) =>
+    walk(base, next, b, n, pairable, (i, j) => steps.push({ kind: 'change', base: i, next: j }), replace)
+  const pairLeftover = (b: Span, n: Span) => (b[1] - b[0] === n[1] - n[0] ? pairInOrder(b, n) : replace(b, n))
+  const pairRun = (b: Span, n: Span) => {
+    if (!score) return pairInOrder(b, n)
+    let bi = b[0]
+    let nj = n[0]
+    for (let i = b[0]; i < b[1]; i++) {
+      for (let j = nj; j < n[1]; j++) {
+        if (!pairable(base[i], next[j]) || score(base[i], next[j]) < SIMILAR) continue
+        pairLeftover([bi, i], [nj, j])
+        steps.push({ kind: 'change', base: i, next: j })
+        bi = i + 1
+        nj = j + 1
+        break
+      }
+    }
+    pairLeftover([bi, b[1]], [nj, n[1]])
+  }
+  walk(base, next, [0, base.length], [0, next.length], same, (i, j) => steps.push({ kind: 'keep', base: i, next: j }), pairRun)
   return steps
 }

@@ -112,4 +112,49 @@ describe('alignChildren', () => {
       ])
     })
   })
+  describe('with a similarity score', () => {
+    // Shares a first letter: enough to count as the same child edited.
+    const score = (a: string, b: string) => (a[0] === b[0] ? 1 : 0)
+
+    it('pairs a scored match across a run of unequal length', () => {
+      expect(alignChildren(['one', 'four', 'three'], ['one', 'threes'], eq, () => true, score)).toEqual([
+        { kind: 'keep', base: 0, next: 0 },
+        { kind: 'delete', base: 1 },
+        { kind: 'change', base: 2, next: 1 },
+      ])
+    })
+
+    it('still pairs an equal-length run by position whatever the score', () => {
+      expect(alignChildren(['a', 'b'], ['x', 'y'], eq, () => true, score)).toEqual([
+        { kind: 'change', base: 0, next: 0 },
+        { kind: 'change', base: 1, next: 1 },
+      ])
+    })
+
+    it('deletes and inserts an unequal run with no scored match', () => {
+      expect(alignChildren(['one', 'two'], ['zzz'], eq, () => true, score)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'delete', base: 1 },
+        { kind: 'insert', next: 0 },
+      ])
+    })
+
+    it('never pairs a scored match that is not pairable', () => {
+      expect(alignChildren(['one', 'two'], ['once'], eq, (a, b) => a.length === b.length, score)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'delete', base: 1 },
+        { kind: 'insert', next: 0 },
+      ])
+    })
+
+    it('emits base and next indices in increasing order', () => {
+      const steps = alignChildren(['k', 'a1', 'b1', 'm', 'c1', 'd1', 'e1'], ['n0', 'k', 'b2', 'm', 'x', 'e2', 'z'], eq, () => true, score)
+      const bases = steps.flatMap((s) => (s.kind === 'insert' ? [] : [s.base]))
+      const nexts = steps.flatMap((s) => (s.kind === 'delete' ? [] : [s.next]))
+      expect(bases).toEqual([0, 1, 2, 3, 4, 5, 6])
+      expect(nexts).toEqual([0, 1, 2, 3, 4, 5, 6])
+      expect(steps).toContainEqual({ kind: 'change', base: 2, next: 2 })
+      expect(steps).toContainEqual({ kind: 'change', base: 6, next: 5 })
+    })
+  })
 })

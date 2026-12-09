@@ -5,6 +5,7 @@ import { type BlockRun, end, layoutRun, onRunFirstLine, start } from './layoutRu
 import { patchList } from './patchList';
 import { patchQuote } from './patchQuote';
 import { sameContent } from './sameContent';
+import { textSimilarity } from './similarity';
 import { linePrefix, prefixLines } from './source';
 import type { MdNode, RewriteCtx } from './types';
 
@@ -50,7 +51,13 @@ export function patchBlocks(
 ): string | null {
   if (mdChildren.length === 0 || mdChildren.length !== base.childCount) return null;
   const { baseline } = ctx;
-  const steps = alignChildren(base.content.content, next.content.content, (a, b) => sameContent(a, b), (a, b) => a.type === b.type);
+  const steps = alignChildren(
+    base.content.content,
+    next.content.content,
+    (a, b) => sameContent(a, b),
+    (a, b) => a.type === b.type,
+    textSimilarity,
+  );
   return layoutRun(steps, mdChildren, baseline, run, '\n' + run.contPrefix.trimEnd() + '\n', (step) => {
     if (step.kind === 'keep') return baseline.slice(start(mdChildren[step.base]), end(mdChildren[step.base]));
     const child = next.child(step.next);
