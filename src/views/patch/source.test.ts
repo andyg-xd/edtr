@@ -12,6 +12,10 @@ describe('findNodeAt', () => {
     expect(src.slice(node.position.start.offset, node.position.end.offset)).toBe('- b\n  - c');
   });
 
+  it('returns the block, not the root, when the block ends the file without a newline', () => {
+    expect(findNodeAt(parseMarkdownAst('> a\n>\n> b'), 0, 9)?.type).toBe('blockquote');
+  });
+
   it('returns null for an off-by-one range', () => {
     expect(findNodeAt(ast, 6, 14)).toBeNull();
     expect(findNodeAt(ast, 7, 15)).toBeNull();

@@ -209,7 +209,7 @@ export function serializeBlock(block: PMNode, flavor: FlavorProfile): string {
 }
 
 /** Serialize a sequence of child blocks (blockquote/list-item contents) joined by blank lines. */
-function serializeBlocks(parent: PMNode, flavor: FlavorProfile): string {
+export function serializeBlocks(parent: PMNode, flavor: FlavorProfile): string {
   const parts: string[] = [];
   parent.forEach((child) => parts.push(serializeBlock(child, flavor)));
   return parts.join('\n\n');

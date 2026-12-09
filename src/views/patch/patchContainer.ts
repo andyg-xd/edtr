@@ -1,12 +1,15 @@
 import type { Node as PMNode } from 'prosemirror-model';
+import { patchQuote } from './patchQuote';
+import { findNodeAt } from './source';
 import { verifyInContext } from './verify';
 import type { RewriteCtx } from './types';
 
-function patch(block: PMNode, _baseBlock: PMNode, _ctx: RewriteCtx): string | null {
+function patch(block: PMNode, baseBlock: PMNode, ctx: RewriteCtx): string | null {
   switch (block.type.name) {
+    case 'blockquote':
+      return patchQuote(block, baseBlock, findNodeAt(ctx.ast(), ctx.from, ctx.to), ctx);
     case 'bulletList':
     case 'orderedList':
-    case 'blockquote':
     case 'table':
       return null;
     default:

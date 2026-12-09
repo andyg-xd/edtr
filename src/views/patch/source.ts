@@ -1,10 +1,14 @@
 import type { MdNode } from './types';
 
-/** The mdast node spanning exactly `from`..`to`, or null. */
+/**
+ * The outermost mdast node spanning exactly `from`..`to`, or null. Never the
+ * document root, which shares its range with a last block that has no
+ * trailing newline.
+ */
 export function findNodeAt(root: MdNode, from: number, to: number): MdNode | null {
   const start = root.position?.start?.offset;
   const end = root.position?.end?.offset;
-  if (start === from && end === to) return root;
+  if (root.type !== 'root' && start === from && end === to) return root;
   for (const child of root.children ?? []) {
     const cs = child.position?.start?.offset;
     const ce = child.position?.end?.offset;
