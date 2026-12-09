@@ -47,4 +47,16 @@ describe('verifyInContext', () => {
     const block = listAt('Intro\n\n- ![p](pic.png)\n- bee\n', '/tmp/doc.md');
     expect(verifyInContext('- ![p](pic.png)\n- bee', block, ctxFor(base, '/tmp/doc.md'))).toBe(true);
   });
+
+  it('finds the block where an indented candidate starts', () => {
+    const base = 'Intro\n\n* a\n *  b\n';
+    const block = listAt('Intro\n\n *  b\n');
+    expect(verifyInContext(' *  b', block, ctxFor(base))).toBe(true);
+  });
+
+  it('rejects an indented candidate that no longer parses as the edited block', () => {
+    const base = 'Intro\n\n* a\n *  b\n';
+    const block = listAt('Intro\n\n *  b\n');
+    expect(verifyInContext('    *  b', block, ctxFor(base))).toBe(false);
+  });
 });

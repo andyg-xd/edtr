@@ -140,7 +140,7 @@ describe('tick-only write-back', () => {
     expect(save(FIXTURE, doc, back)).toBe(FIXTURE);
   });
 
-  it('a tick plus a text edit in the same list uses the existing whole-list rewrite', () => {
+  it('a tick plus a text edit in the same list changes only the box and the edit', () => {
     const { doc, state } = load(FIXTURE);
     const ticked = toggle(state, 0);
     const { pos } = taskPositions(ticked.doc)[0];
@@ -148,13 +148,7 @@ describe('tick-only write-back', () => {
     const textStart = pos + 2; // listItem open, paragraph open: before the first text character
     expect(item.textContent.startsWith('Opens')).toBe(true);
     const edited = ticked.apply(ticked.tr.insertText('Z', textStart));
-    const idx = edited.doc.resolve(pos).index(0);
-    const block = edited.doc.child(idx);
-    const baseBlock = doc.child(idx);
-    const saved = save(FIXTURE, doc, edited);
-    const expected = serializeBlock(block, detectFlavor(FIXTURE, 'markdown'));
-    const delta = expected.length - (baseBlock.attrs.srcTo - baseBlock.attrs.srcFrom);
-    expect(saved.slice(baseBlock.attrs.srcFrom, baseBlock.attrs.srcTo + delta)).toBe(expected);
+    expect(save(FIXTURE, doc, edited)).toBe(FIXTURE.replace('* [ ] Opens the file', '* [x] ZOpens the file'));
   });
 
   it('a CRLF file keeps every \\r\\n and changes one byte', () => {

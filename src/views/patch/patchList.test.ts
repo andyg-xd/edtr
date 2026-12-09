@@ -1,0 +1,241 @@
+import { describe, it, expect } from 'vitest';
+import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
+import type { Node as PMNode } from 'prosemirror-model';
+import { splitListItem } from 'prosemirror-schema-list';
+import { liveSchema } from '../liveSchema';
+import { buildLiveDoc } from '../liveModel';
+import { blockIdentityPlugin } from '../blockIdentity';
+import { dirtyTrackingPlugin, getDirtyBlockIds } from '../dirtyTracking';
+import { writeBack } from '../ViewSync';
+import { detectFlavor } from '../../doc/flavor';
+import { parseMarkdownAst } from '../../doc/parse';
+import { patchContainer } from './patchContainer';
+import { patchList } from './patchList';
+
+type Edit = (state: EditorState) => Transaction;
+
+function docFor(src: string): PMNode {
+  const r = buildLiveDoc(src);
+  if (!r.ok) throw new Error('degraded');
+  return r.doc;
+}
+
+// A text node that is exactly `needle` wins over one that merely contains it (`a` is also in `lead`).
+function posOfText(doc: PMNode, needle: string): number {
+  let pos = -1;
+  doc.descendants((node, p) => {
+    if (pos === -1 && node.isText && node.text === needle) pos = p;
+  });
+  doc.descendants((node, p) => {
+    if (pos === -1 && node.isText && node.text?.includes(needle)) pos = p + node.text.indexOf(needle);
+  });
+  if (pos === -1) throw new Error(`text not found: ${needle}`);
+  return pos;
+}
+
+function edited(src: string, edits: Edit[]): { base: PMNode; next: EditorState } {
+  const base = docFor(src);
+  let next = EditorState.create({ doc: base, schema: liveSchema, plugins: [blockIdentityPlugin(), dirtyTrackingPlugin()] });
+  for (const edit of edits) next = next.apply(edit(next));
+  return { base, next };
+}
+
+// Apply `edits` in turn to a plugged-in state built from `src`, then write back.
+function afterEdit(src: string, ...edits: Edit[]): string {
+  const { base, next } = edited(src, edits);
+  return writeBack(next.doc, src, getDirtyBlockIds(next), detectFlavor(src, 'markdown'), base);
+}
+
+// The container patcher's own output for top-level block `index`, so a result today's rewrite also gives is proven ours.
+function patched(src: string, index: number, ...edits: Edit[]): string | null {
+  const { base, next } = edited(src, edits);
+  const baseBlock = base.child(index);
+  const ctx = {
+    baseline: src,
+    from: baseBlock.attrs.srcFrom as number,
+    to: baseBlock.attrs.srcTo as number,
+    flavor: detectFlavor(src, 'markdown'),
+    docPath: null,
+    ast: () => parseMarkdownAst(src),
+  };
+  return patchContainer(next.doc.child(index), baseBlock, ctx);
+}
+
+const replaceText = (needle: string, text: string): Edit => (state) => {
+  const pos = posOfText(state.doc, needle);
+  return state.tr.insertText(text, pos, pos + needle.length);
+};
+
+const itemDepth = (state: EditorState, needle: string) => {
+  const $pos = state.doc.resolve(posOfText(state.doc, needle));
+  for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type.name === 'listItem') return { $pos, d };
+  throw new Error(`no item holds: ${needle}`);
+};
+
+const deleteItem = (needle: string): Edit => (state) => {
+  const { $pos, d } = itemDepth(state, needle);
+  return state.tr.delete($pos.before(d), $pos.after(d));
+};
+
+const newItem = (text: string) =>
+  liveSchema.nodes.listItem.create(null, liveSchema.nodes.paragraph.create(null, liveSchema.text(text)));
+
+const insertItemAfter = (needle: string, text: string): Edit => (state) => {
+  const { $pos, d } = itemDepth(state, needle);
+  return state.tr.insert($pos.after(d), newItem(text));
+};
+
+const insertItemBefore = (needle: string, text: string): Edit => (state) => {
+  const { $pos, d } = itemDepth(state, needle);
+  return state.tr.insert($pos.before(d), newItem(text));
+};
+
+// The app's Enter at the end of `needle`, then typing `text` into the new item.
+const splitAfter = (needle: string, text: string): Edit => (state) => {
+  const at = posOfText(state.doc, needle) + needle.length;
+  let s = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)));
+  splitListItem(liveSchema.nodes.listItem)(s, (tr) => { s = s.apply(tr); });
+  const tr = state.tr;
+  // Replay as one transaction from `state` so dirty tracking sees it.
+  tr.replaceWith(0, state.doc.content.size, s.doc.content);
+  return tr.insertText(text, s.selection.from);
+};
+
+const tick = (needle: string): Edit => (state) => {
+  const { $pos, d } = itemDepth(state, needle);
+  return state.tr.setNodeAttribute($pos.before(d), 'checked', true);
+};
+
+// A `*` fixture after `L` makes the detected bullet `-`, so today's rewrite visibly changes `*`.
+const L = '- lead\n\n';
+
+describe('list write-back keeps untouched items as written', () => {
+  const MIXED = L + '* one\n*   two wide\n* [X] done\n  continued\n* parent\n    * deep child\n';
+
+  it('edits one item and keeps the others\' style', () => {
+    expect(afterEdit(MIXED, replaceText('one', 'uno'))).toBe(MIXED.replace('one', 'uno'));
+  });
+
+  it('edits a nested item only', () => {
+    expect(afterEdit(MIXED, replaceText('deep child', 'deep kid'))).toBe(MIXED.replace('deep child', 'deep kid'));
+  });
+
+  it('inserts an item in its neighbour\'s style', () => {
+    expect(afterEdit(MIXED, replaceText('one', 'uno'), splitAfter('uno', 'new'))).toBe(
+      L + '* uno\n* new\n*   two wide\n* [X] done\n  continued\n* parent\n    * deep child\n',
+    );
+  });
+
+  it('deletes one of two identical items', () => {
+    expect(afterEdit(L + '* a\n* a\n* b\n', deleteItem('a'))).toBe(L + '* a\n* b\n');
+  });
+
+  it('ticks and edits in one save', () => {
+    expect(afterEdit(L + '* [ ] a\n* [X] b\n', tick('a'), replaceText('b', 'bee'))).toBe(L + '* [x] a\n* [X] bee\n');
+  });
+
+  it('renumbers a sequential list after an insert', () => {
+    const src = '1. a\n2. b\n3. c\n';
+    expect(afterEdit(src, splitAfter('a', 'new'))).toBe('1. a\n2. new\n3. b\n4. c\n');
+    expect(patched(src, 0, splitAfter('a', 'new'))).toBe('1. a\n2. new\n3. b\n4. c');
+  });
+
+  it('keeps a constant-number list constant', () => {
+    expect(afterEdit('1. a\n1. b\n', splitAfter('a', 'new'))).toBe('1. a\n1. new\n1. b\n');
+  });
+
+  it('keeps the start number when the first item is deleted', () => {
+    expect(afterEdit('3. a\n7. b\n', deleteItem('a'))).toBe('3. b\n');
+    expect(patched('3. a\n7. b\n', 0, deleteItem('a'))).toBe('3. b');
+  });
+
+  it('keeps a fenced code block inside an edited item', () => {
+    const src = '-  intro\n\n   ```\n     keep   this\n   ```\n';
+    expect(afterEdit(src, replaceText('intro', 'start'))).toBe(src.replace('intro', 'start'));
+  });
+
+  it('keeps a tab continuation indent', () => {
+    expect(afterEdit('- a\n\tmore\n- b\n', replaceText('b', 'c'))).toBe('- a\n\tmore\n- c\n');
+  });
+
+  it('patches a list inside a quote', () => {
+    expect(afterEdit(L + '> * a\n> * b\n', replaceText('a', 'alpha'))).toBe(L + '> * alpha\n> * b\n');
+  });
+
+  it('patches a list at end of file without a trailing newline', () => {
+    expect(afterEdit(L + '* a\n* b', replaceText('b', 'c'))).toBe(L + '* a\n* c');
+  });
+});
+
+describe('list write-back gives every item its own line', () => {
+  it('deletes the first item and keeps the next item\'s indent and spacing', () => {
+    expect(afterEdit(L + '* a\n *   b\n* c\n', deleteItem('a'))).toBe(L + ' *   b\n* c\n');
+  });
+
+  it('deletes a middle item between neighbours of different spacing', () => {
+    expect(afterEdit(L + '*   wide\n * narrow\n*  mid\n', deleteItem('narrow'))).toBe(L + '*   wide\n*  mid\n');
+  });
+
+  it('deletes the last item', () => {
+    expect(afterEdit(L + '* a\n*   wide\n * narrow', deleteItem('narrow'))).toBe(L + '* a\n*   wide');
+  });
+
+  it('inserts an item at the start in the first item\'s style', () => {
+    expect(afterEdit(L + ' *  a\n* b\n', insertItemBefore('a', 'new'))).toBe(L + ' *  new\n *  a\n* b\n');
+  });
+
+  it('inserts an item in the middle in its previous neighbour\'s style', () => {
+    expect(afterEdit(L + '* a\n*   b\n * c\n', insertItemAfter('b', 'new'))).toBe(L + '* a\n*   b\n*   new\n * c\n');
+  });
+
+  it('inserts an item at the end in the last item\'s style', () => {
+    expect(afterEdit(L + '* a\n *   b', insertItemAfter('b', 'new'))).toBe(L + '* a\n *   b\n *   new');
+  });
+
+  it('copies the gap of a loose list for an item inserted at the start', () => {
+    expect(afterEdit(L + '* a\n\n* b\n', insertItemBefore('a', 'new'))).toBe(L + '* new\n\n* a\n\n* b\n');
+  });
+
+  it('deletes an item from a list in a quote', () => {
+    expect(afterEdit(L + '> *  a\n>  * b\n> *   c\n', deleteItem('b'))).toBe(L + '> *  a\n> *   c\n');
+  });
+
+  it('deletes the first item of a list in a quote and keeps the next item\'s line', () => {
+    expect(afterEdit(L + '> *  a\n>  * b\n> *   c\n', deleteItem('a'))).toBe(L + '>  * b\n> *   c\n');
+  });
+
+  it('edits a list nested two levels deep', () => {
+    const src = L + '* top\n  *  mid\n     * deep\n     * deeper\n  * mid2\n';
+    expect(afterEdit(src, replaceText('deeper', 'deepest'))).toBe(src.replace('deeper', 'deepest'));
+  });
+
+  it('ticks a task item and edits its neighbour', () => {
+    expect(afterEdit(L + '* [X] done\n*  [ ] todo\n* other\n', tick('todo'), replaceText('other', 'else'))).toBe(
+      L + '* [X] done\n*  [x] todo\n* else\n',
+    );
+  });
+
+  it('edits a list nested on its parent item\'s first line', () => {
+    expect(afterEdit(L + '* * a\n  *  b\n', replaceText('a', 'alpha'))).toBe(L + '* * alpha\n  *  b\n');
+  });
+
+  it('keeps leading zeros on a number that does not change', () => {
+    expect(afterEdit('07. a\n08. b\n', replaceText('b', 'c'))).toBe('07. a\n08. c\n');
+  });
+
+  it('falls back when the node is not a list', () => {
+    const src = '* a\n';
+    const block = docFor(src).child(0);
+    const ctx = {
+      baseline: src,
+      from: 0,
+      to: 3,
+      flavor: detectFlavor(src, 'markdown'),
+      docPath: null,
+      ast: () => parseMarkdownAst(src),
+    };
+    const item = ctx.ast().children[0].children[0];
+    expect(item.type).toBe('listItem');
+    expect(patchList(block, block, item, ctx, '')).toBeNull();
+  });
+});

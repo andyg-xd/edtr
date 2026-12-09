@@ -4,38 +4,42 @@ export type AlignStep =
   | { kind: 'insert'; next: number }
   | { kind: 'delete'; base: number }
 
-export function alignChildren<T>(
+type Span = [from: number, to: number]
+
+/**
+ * Walks the longest common subsequence of `base[b]` and `next[n]` under
+ * `same`, calling `match` for each paired index and `gap` for each run of
+ * unpaired indices between them (possibly empty), in order.
+ */
+function walk<T>(
   base: readonly T[],
   next: readonly T[],
+  [b0, b1]: Span,
+  [n0, n1]: Span,
   same: (a: T, b: T) => boolean,
-): AlignStep[] {
-  const n = base.length
-  const m = next.length
-  // lcs[i][j] = longest common subsequence of base[i..] and next[j..]
+  match: (i: number, j: number) => void,
+  gap: (b: Span, n: Span) => void,
+): void {
+  const n = b1 - b0
+  const m = n1 - n0
+  // lcs[i][j] = longest common subsequence of base[b0 + i..b1] and next[n0 + j..n1]
   const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      lcs[i][j] = same(base[i], next[j])
+      lcs[i][j] = same(base[b0 + i], next[n0 + j])
         ? lcs[i + 1][j + 1] + 1
         : Math.max(lcs[i + 1][j], lcs[i][j + 1])
     }
   }
 
-  const steps: AlignStep[] = []
   let i = 0
   let j = 0
-  let runBase = i
-  let runNext = j
-  const flushRun = () => {
-    const paired = Math.min(i - runBase, j - runNext)
-    for (let k = 0; k < paired; k++) steps.push({ kind: 'change', base: runBase + k, next: runNext + k })
-    for (let k = paired; k < i - runBase; k++) steps.push({ kind: 'delete', base: runBase + k })
-    for (let k = paired; k < j - runNext; k++) steps.push({ kind: 'insert', next: runNext + k })
-  }
+  let runBase = 0
+  let runNext = 0
   while (i < n && j < m) {
-    if (same(base[i], next[j]) && lcs[i][j] === lcs[i + 1][j + 1] + 1) {
-      flushRun()
-      steps.push({ kind: 'keep', base: i, next: j })
+    if (same(base[b0 + i], next[n0 + j]) && lcs[i][j] === lcs[i + 1][j + 1] + 1) {
+      gap([b0 + runBase, b0 + i], [n0 + runNext, n0 + j])
+      match(b0 + i, n0 + j)
       i++
       j++
       runBase = i
@@ -46,8 +50,41 @@ export function alignChildren<T>(
       j++
     }
   }
-  i = n
-  j = m
-  flushRun()
+  gap([b0 + runBase, b1], [n0 + runNext, n1])
+}
+
+/**
+ * Pairs `base` with `next` in order: equal children are kept; within each
+ * run of unequal ones, children that `pairable` allows are paired as a
+ * change, and the rest are deleted and inserted.
+ */
+export function alignChildren<T>(
+  base: readonly T[],
+  next: readonly T[],
+  same: (a: T, b: T) => boolean,
+  pairable: (a: T, b: T) => boolean = () => true,
+): AlignStep[] {
+  const steps: AlignStep[] = []
+  walk(
+    base,
+    next,
+    [0, base.length],
+    [0, next.length],
+    same,
+    (i, j) => steps.push({ kind: 'keep', base: i, next: j }),
+    (b, n) =>
+      walk(
+        base,
+        next,
+        b,
+        n,
+        pairable,
+        (i, j) => steps.push({ kind: 'change', base: i, next: j }),
+        ([d0, d1], [i0, i1]) => {
+          for (let k = d0; k < d1; k++) steps.push({ kind: 'delete', base: k })
+          for (let k = i0; k < i1; k++) steps.push({ kind: 'insert', next: k })
+        },
+      ),
+  )
   return steps
 }

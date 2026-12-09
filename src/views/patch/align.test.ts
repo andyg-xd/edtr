@@ -63,4 +63,53 @@ describe('alignChildren', () => {
     expect(base).toEqual(['a', 'b'])
     expect(next).toEqual(['a', 'c'])
   })
+  describe('with a pairable test', () => {
+    type Kid = { type: string; text: string }
+    const kid = (type: string, text: string): Kid => ({ type, text })
+    const same = (a: Kid, b: Kid) => a.type === b.type && a.text === b.text
+    const sameType = (a: Kid, b: Kid) => a.type === b.type
+
+    it('never pairs a paragraph with a blockquote', () => {
+      expect(alignChildren([kid('paragraph', 'a')], [kid('blockquote', 'a')], same, sameType)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'insert', next: 0 },
+      ])
+    })
+
+    it('deletes a paragraph and pairs the edited quote after it', () => {
+      const base = [kid('paragraph', 'p'), kid('blockquote', 'q')]
+      expect(alignChildren(base, [kid('blockquote', 'Q')], same, sameType)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'change', base: 1, next: 0 },
+      ])
+    })
+
+    it('inserts a paragraph and pairs the edited quote after it', () => {
+      const next = [kid('paragraph', 'p'), kid('blockquote', 'Q')]
+      expect(alignChildren([kid('blockquote', 'q')], next, same, sameType)).toEqual([
+        { kind: 'insert', next: 0 },
+        { kind: 'change', base: 0, next: 1 },
+      ])
+    })
+
+    it('pairs same-type children around a kept one', () => {
+      const base = [kid('paragraph', 'a'), kid('heading', 'h'), kid('blockquote', 'q')]
+      const next = [kid('blockquote', 'Q'), kid('heading', 'h'), kid('paragraph', 'A')]
+      expect(alignChildren(base, next, same, sameType)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'insert', next: 0 },
+        { kind: 'keep', base: 1, next: 1 },
+        { kind: 'delete', base: 2 },
+        { kind: 'insert', next: 2 },
+      ])
+    })
+
+    it('pairs as before when every pair is allowed', () => {
+      expect(alignChildren(['a', 'b'], ['A', 'B', 'x'], eq, () => true)).toEqual([
+        { kind: 'change', base: 0, next: 0 },
+        { kind: 'change', base: 1, next: 1 },
+        { kind: 'insert', next: 2 },
+      ])
+    })
+  })
 })
