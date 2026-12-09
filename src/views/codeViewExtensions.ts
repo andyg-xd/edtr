@@ -126,10 +126,12 @@ export function buildCodeViewExtensions(
     // Enter is ours, ahead of defaultKeymap's insertNewlineAndIndent: the
     // language's smart indent, capped (cappedIndent.ts). Shift-Enter shares the
     // upstream command, so it shares ours. Mod-Enter likewise (insertBlankLine).
+    // Mod-Alt-\ (indentSelection) is filtered out: recomputing indentation is
+    // reformatting. Mod-] / Mod-[ stay.
     keymap.of([
       { key: 'Enter', run: newlineAndCappedIndent, shift: newlineAndCappedIndent },
       { key: 'Mod-Enter', run: blankLineAndCappedIndent },
-      ...defaultKeymap,
+      ...defaultKeymap.filter((b) => b.key !== 'Mod-Alt-\\'),
       ...historyKeymap,
       { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
       { key: 'Mod-Shift-l', run: selectSelectionMatches },

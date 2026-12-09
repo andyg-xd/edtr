@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { EditorState } from '@codemirror/state';
-import { keymap } from '@codemirror/view';
+import { keymap, EditorView, runScopeHandlers } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
 import {
   selectNextOccurrence,
@@ -131,5 +131,46 @@ describe('CodeMirror search disposition (6c-i-a §5.6)', () => {
   it('installs the find-highlight field so it never needs appendConfig', () => {
     const state = EditorState.create({ doc: 'abc', extensions: buildCodeViewExtensions('markdown') });
     expect(state.field(findHighlightField, false)).toBeDefined();
+  });
+});
+
+describe('Indent Selection (⌥⌘\\) is not bound', () => {
+  const keys = () =>
+    EditorState.create({ extensions: buildCodeViewExtensions('html') })
+      .facet(keymap)
+      .flat()
+      .map((b) => b.key);
+
+  it('does not bind Mod-Alt-\\', () => {
+    expect(keys()).not.toContain('Mod-Alt-\\');
+  });
+
+  it('still binds Mod-] and Mod-[', () => {
+    expect(keys()).toEqual(expect.arrayContaining(['Mod-]', 'Mod-[']));
+  });
+
+  it('leaves the document unchanged when ⌥⌘\\ is pressed', () => {
+    const doc = '<style>\n.a{color:red}.b{color:red}\n</style>';
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        selection: { anchor: 0, head: doc.length },
+        extensions: buildCodeViewExtensions('html'),
+      }),
+      parent: document.body,
+    });
+    const mac = /Mac|iP/.test(navigator.platform);
+    const press = new KeyboardEvent('keydown', {
+      key: '\\',
+      code: 'Backslash',
+      keyCode: 220,
+      metaKey: mac,
+      ctrlKey: !mac,
+      altKey: true,
+      bubbles: true,
+    });
+    runScopeHandlers(view, press, 'editor');
+    expect(view.state.doc.toString()).toBe(doc);
+    view.destroy();
   });
 });
