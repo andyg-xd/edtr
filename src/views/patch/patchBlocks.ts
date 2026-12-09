@@ -1,6 +1,6 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import { serializeBlock } from '../markdownSerializer';
-import { alignChildren } from './align';
+import { alignChildren, type AlignStep } from './align';
 import { patchQuote } from './patchQuote';
 import { sameContent } from './sameContent';
 import { prefixLines } from './source';
@@ -16,20 +16,37 @@ function secondLinePrefix(md: MdNode, baseline: string): string {
   return /^[ \t>]*/.exec(baseline.slice(nl + 1, end(md)))![0];
 }
 
-function patchChild(next: PMNode, base: PMNode, md: MdNode, ctx: RewriteCtx): string | null {
+// A container's second line starts with its own markers, which are not a continuation prefix.
+const CONTAINERS = new Set(['blockquote', 'bulletList', 'orderedList']);
+
+function patchChild(next: PMNode, base: PMNode, md: MdNode, ctx: RewriteCtx, contPrefix: string): string | null {
   switch (next.type.name) {
     case 'blockquote':
-      return patchQuote(next, base, md, ctx);
+      return patchQuote(next, base, md, ctx, contPrefix);
     default:
       return null;
   }
 }
 
 function emitChild(next: PMNode, base: PMNode | null, md: MdNode | null, ctx: RewriteCtx, contPrefix: string): string {
-  const patched = base && md ? patchChild(next, base, md, ctx) : null;
+  const patched = base && md ? patchChild(next, base, md, ctx, contPrefix) : null;
   if (patched !== null) return patched;
-  const own = md ? secondLinePrefix(md, ctx.baseline) : '';
+  const own = md && !CONTAINERS.has(next.type.name) ? secondLinePrefix(md, ctx.baseline) : '';
   return prefixLines(serializeBlock(next, ctx.flavor), own || contPrefix);
+}
+
+function align(base: PMNode, next: PMNode): AlignStep[] {
+  const baseKids: PMNode[] = [];
+  const nextKids: PMNode[] = [];
+  base.forEach((c) => baseKids.push(c));
+  next.forEach((c) => nextKids.push(c));
+  return alignChildren(baseKids, nextKids, (a, b) => sameContent(a, b));
+}
+
+/** The index in `base` of the first child `next` keeps or changes, or null when `next` starts with a new child. */
+export function firstSurvivor(base: PMNode, next: PMNode): number | null {
+  const first = align(base, next).find((step) => step.kind !== 'delete');
+  return first === undefined || first.kind === 'insert' ? null : first.base;
 }
 
 /**
@@ -46,12 +63,7 @@ export function patchBlocks(
   contPrefix: string,
 ): string | null {
   if (mdChildren.length === 0 || mdChildren.length !== base.childCount) return null;
-  const baseKids: PMNode[] = [];
-  const nextKids: PMNode[] = [];
-  base.forEach((c) => baseKids.push(c));
-  next.forEach((c) => nextKids.push(c));
-
-  const items = alignChildren(baseKids, nextKids, (a, b) => sameContent(a, b)).filter((step) => step.kind !== 'delete');
+  const items = align(base, next).filter((step) => step.kind !== 'delete');
   if (items.length === 0) return null;
 
   const gapAfter = (i: number) => ctx.baseline.slice(end(mdChildren[i]), start(mdChildren[i + 1]));
@@ -69,6 +81,7 @@ export function patchBlocks(
     if (before !== null && before + 1 < mdChildren.length) return gapAfter(before);
     const after = nearestOrig(n, 1);
     if (after !== null && after > 0) return gapAfter(after - 1);
+    if (before !== null && before > 0) return gapAfter(before - 1);
     return '\n' + contPrefix.trimEnd() + '\n' + contPrefix;
   };
 
@@ -78,9 +91,9 @@ export function patchBlocks(
     if (step.kind === 'keep') {
       out += ctx.baseline.slice(start(mdChildren[step.base]), end(mdChildren[step.base]));
     } else if (step.kind === 'change') {
-      out += emitChild(nextKids[step.next], baseKids[step.base], mdChildren[step.base], ctx, contPrefix);
+      out += emitChild(next.child(step.next), base.child(step.base), mdChildren[step.base], ctx, contPrefix);
     } else {
-      out += emitChild(nextKids[step.next], null, null, ctx, contPrefix);
+      out += emitChild(next.child(step.next), null, null, ctx, contPrefix);
     }
   });
   return out;

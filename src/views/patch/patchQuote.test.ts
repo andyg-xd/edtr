@@ -43,6 +43,8 @@ const deleteParagraph = (needle: string) => (state: EditorState) => {
   return state.tr.delete($pos.before(), $pos.after());
 };
 
+const paragraph = (text: string) => liveSchema.nodes.paragraph.create(null, liveSchema.text(text));
+
 describe('blockquote write-back keeps untouched lines as written', () => {
   const QUOTE = '- lead\n\n>  one\n>\n> two\n>\n> * a\n> * b\n';
 
@@ -58,6 +60,28 @@ describe('blockquote write-back keeps untouched lines as written', () => {
     expect(afterEdit(QUOTE, deleteParagraph('two'))).toBe('- lead\n\n>  one\n>\n> * a\n> * b\n');
   });
 
+  it('deletes the first child and keeps the next child\'s own line prefix', () => {
+    expect(afterEdit(QUOTE, deleteParagraph('one'))).toBe('- lead\n\n> two\n>\n> * a\n> * b\n');
+  });
+
+  it('deletes the only paragraph before a list and keeps the list\'s own line prefix', () => {
+    expect(afterEdit('>  one\n>\n> * a\n> * b', deleteParagraph('one'))).toBe('> * a\n> * b');
+  });
+
+  it('keeps the gap after the previous child when a deleted child had a different gap after it', () => {
+    expect(afterEdit('> a\n>\n> b\n>\n>\n> c', deleteParagraph('b'))).toBe('> a\n>\n> c');
+  });
+
+  it('inserts a paragraph at the start of a quote', () => {
+    const edit = (state: EditorState) => state.tr.insert(1, paragraph('z'));
+    expect(afterEdit('>  a\n>\n> b\n', edit)).toBe('>  z\n>\n>  a\n>\n> b\n');
+  });
+
+  it('appends a paragraph with its previous neighbour\'s line prefix', () => {
+    const edit = (state: EditorState) => state.tr.insert(state.doc.child(0).nodeSize - 1, paragraph('c'));
+    expect(afterEdit('> a\n>\n>  b\n', edit)).toBe('> a\n>\n>  b\n>\n>  c\n');
+  });
+
   it('edits one paragraph and deletes the last child', () => {
     const edit = (state: EditorState) => {
       const tr = replaceText('one', 'uno')(state);
@@ -71,7 +95,7 @@ describe('blockquote write-back keeps untouched lines as written', () => {
   it('inserts a paragraph between two children with the gap they use', () => {
     const edit = (state: EditorState) => {
       const $pos = state.doc.resolve(posOfText(state.doc, 'two'));
-      return state.tr.insert($pos.after(), liveSchema.nodes.paragraph.create(null, liveSchema.text('new')));
+      return state.tr.insert($pos.after(), paragraph('new'));
     };
     expect(afterEdit(QUOTE, edit)).toBe('- lead\n\n>  one\n>\n> two\n>\n> new\n>\n> * a\n> * b\n');
   });
@@ -97,6 +121,16 @@ describe('blockquote write-back keeps untouched lines as written', () => {
     expect(afterEdit(src, replaceText('deep', 'deeper'))).toBe('- lead\n\n> top\n>\n> >  deeper\n> >\n> > * a\n> > * b\n');
   });
 
+  it('deletes the first child of a nested quote and keeps the next child\'s line', () => {
+    const src = '- lead\n\n> top\n>\n> >  gone\n> >\n> > * x\n> > * y\n';
+    expect(afterEdit(src, deleteParagraph('gone'))).toBe('- lead\n\n> top\n>\n> > * x\n> > * y\n');
+  });
+
+  it('re-serializes a nested quote it cannot patch under the outer quote\'s prefix', () => {
+    const src = '- lead\n\n> top\n>\n> > gone\n>>\n>> b\n>>\n>> c\n>\n> * x\n';
+    expect(afterEdit(src, deleteParagraph('gone'))).toBe('- lead\n\n> top\n>\n> > b\n> >\n> > c\n>\n> * x\n');
+  });
+
   it('falls back when the quote cannot be located', () => {
     const src = '> a\n';
     const block = docFor(src).child(0);
@@ -108,8 +142,8 @@ describe('blockquote write-back keeps untouched lines as written', () => {
       docPath: null,
       ast: () => parseMarkdownAst(src),
     };
-    const paragraph = ctx.ast().children[0].children[0];
-    expect(paragraph.type).toBe('paragraph');
-    expect(patchQuote(block, block, paragraph, ctx)).toBeNull();
+    const para = ctx.ast().children[0].children[0];
+    expect(para.type).toBe('paragraph');
+    expect(patchQuote(block, block, para, ctx, '')).toBeNull();
   });
 });
