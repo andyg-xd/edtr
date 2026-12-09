@@ -2,8 +2,21 @@ import type { Node as PMNode } from 'prosemirror-model';
 
 const POSITION_ATTRS = ['srcFrom', 'srcTo', 'blockId'];
 
+// Nodes never change, so each one's stripped form is built once per setting.
+const stripped = [new WeakMap<PMNode, PMNode>(), new WeakMap<PMNode, PMNode>()];
+
 function strip(node: PMNode, ignoreCellAttrs: boolean): PMNode {
   if (node.isText) return node;
+  const cache = stripped[ignoreCellAttrs ? 1 : 0];
+  let out = cache.get(node);
+  if (!out) {
+    out = build(node, ignoreCellAttrs);
+    cache.set(node, out);
+  }
+  return out;
+}
+
+function build(node: PMNode, ignoreCellAttrs: boolean): PMNode {
   const attrs: Record<string, unknown> = { ...node.attrs };
   for (const key of POSITION_ATTRS) if (key in attrs) attrs[key] = null;
   if (node.type.name === 'image' && 'displaySrc' in attrs) attrs.displaySrc = null;

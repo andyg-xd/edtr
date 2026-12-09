@@ -169,6 +169,15 @@ describe('blockquote write-back keeps untouched lines as written', () => {
     expect(afterEdit('> item a\n>\n>   item b\n>\n> tail\n', edit)).toBe('>   item bb\n>\n> tail\n');
   });
 
+  it('writes a retyped paragraph with its kept neighbour\'s line prefix, not a deleted one\'s', () => {
+    const edit = (state: EditorState) => {
+      const tr = deleteParagraph('ab')(state);
+      const pos = posOfText(tr.doc, 'alpha');
+      return tr.insertText('gamma', pos, pos + 5);
+    };
+    expect(afterEdit('> one\n>\n>  ab\n>\n>   alpha\n', edit)).toBe('> one\n>\n> gamma\n');
+  });
+
   it('falls back when the quote cannot be located', () => {
     const src = '> a\n';
     const block = docFor(src).child(0);

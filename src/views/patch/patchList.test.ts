@@ -123,6 +123,18 @@ const deleteItemWithImage = (src: string): Edit => (state) => {
   return state.tr.delete(found!.from, found!.to);
 };
 
+// Item `k` of top-level block `index`.
+const deleteItemAt = (index: number, k: number): Edit => (state) => {
+  let from = 1;
+  for (let i = 0; i < index; i++) from += state.doc.child(i).nodeSize;
+  const list = state.doc.child(index);
+  for (let i = 0; i < k; i++) from += list.child(i).nodeSize;
+  return state.tr.delete(from, from + list.child(k).nodeSize);
+};
+
+// The line of `out` holding `needle`.
+const lineWith = (out: string, needle: string) => out.split('\n').find((line) => line.includes(needle))!;
+
 const tick = (needle: string): Edit => (state) => {
   const { $pos, d } = itemDepth(state, needle);
   return state.tr.setNodeAttribute($pos.before(d), 'checked', true);
@@ -274,9 +286,9 @@ describe('list write-back pairs an edited item with itself, not a deleted neighb
     );
   });
 
-  it('keeps a retyped item\'s own spacing when the item before it is deleted', () => {
+  it('writes a retyped item as new, in its neighbour\'s style, when the item before it is deleted', () => {
     expect(afterEdit(L + '* one\n*  two\n*   three\n', deleteItem('two'), replaceText('three', 'tres'))).toBe(
-      L + '* one\n*   tres\n',
+      L + '* one\n* tres\n',
     );
   });
 
@@ -326,5 +338,73 @@ describe('list write-back pairs an edited item with the most similar original', 
   it('tells pictures apart by their address, not their empty text', () => {
     const src = L + '* ![](a.png)\n*   ![](b.png)\n';
     expect(afterEdit(src, deleteItemWithImage('a.png'), setImageAlt('b.png', 'B'))).toBe(L + '*   ![B](b.png)\n');
+  });
+});
+
+describe('list write-back never gives a retyped item a deleted item\'s style', () => {
+  it('declines when every original around a retyped item is deleted', () => {
+    const src = L + '* beta\n*   alpha\n';
+    expect(patched(src, 1, deleteItem('beta'), replaceText('alpha', 'gamma'))).toBeNull();
+    expect(afterEdit(src, deleteItem('beta'), replaceText('alpha', 'gamma'))).not.toContain('* gamma');
+  });
+
+  it('writes a retyped item in its kept neighbour\'s style', () => {
+    const out = afterEdit(L + '* one\n*  ab\n*   alpha\n', deleteItem('ab'), replaceText('alpha', 'gamma'));
+    expect(out).toBe(L + '* one\n* gamma\n');
+    expect(lineWith(out, 'gamma').startsWith('*  ')).toBe(false);
+  });
+
+  it('declines a retyped task item when its only neighbour is deleted', () => {
+    const src = L + '* [X] on\n*  [X] two\n';
+    expect(patched(src, 1, deleteItem('on'), replaceText('two', 'zwei'))).toBeNull();
+    expect(patched(L + '* [ ] ab\n*  [ ] three\n', 1, deleteItem('ab'), replaceText('three', 'drei'))).toBeNull();
+  });
+
+  it('copies the next item\'s style when the first item is deleted', () => {
+    const out = afterEdit(L + '* aa\n*  bbbb\n*   cccc\n', deleteItem('aa'), replaceText('bbbb', 'zzzz'));
+    expect(out).toBe(L + '*   zzzz\n*   cccc\n');
+  });
+
+  it('copies the previous item\'s style when the last item is deleted', () => {
+    const out = afterEdit(L + '* aaaa\n*  bbbb\n*   c\n', deleteItem('c'), replaceText('bbbb', 'zzzz'));
+    expect(out).toBe(L + '* aaaa\n* zzzz\n');
+  });
+
+  it('numbers a retyped item from its kept neighbour, not the deleted item', () => {
+    const out = afterEdit('3. one\n7. ab\n9. alpha\n', deleteItem('ab'), replaceText('alpha', 'gamma'));
+    expect(out).toBe('3. one\n4. gamma\n');
+    expect(out).not.toContain('7.');
+  });
+
+  it('never gives a retyped item the deleted item\'s nested list', () => {
+    const out = afterEdit(L + '* one\n* ab\n  + k\n* alpha\n  - k\n', deleteItem('ab'), replaceText('alpha', 'gamma'));
+    expect(out.startsWith(L + '* one\n* gamma\n')).toBe(true);
+    expect(out).not.toContain('+ k');
+  });
+
+  it('writes a retyped paragraph in an item at its kept neighbour\'s indent', () => {
+    const src = '-   one\n\n      ab\n\n     alpha\n';
+    const edit: Edit = (state) => {
+      const $pos = state.doc.resolve(posOfText(state.doc, 'ab'));
+      const tr = state.tr.delete($pos.before(), $pos.after());
+      const at = posOfText(tr.doc, 'alpha');
+      return tr.insertText('gamma', at, at + 5);
+    };
+    expect(afterEdit(src, edit)).toBe('-   one\n\n    gamma\n');
+  });
+
+  it('pairs an edited link with its own address, not a deleted twin\'s', () => {
+    const relabel: Edit = (state) => {
+      const pos = posOfText(state.doc, 'docs');
+      const marks = state.doc.nodeAt(pos)!.marks;
+      return state.tr.replaceWith(pos, pos + 4, liveSchema.text('Docs', marks));
+    };
+    const out = afterEdit(L + '* x\n* [docs](a.md)\n*   [docs](b.md)\n', deleteItemAt(1, 2), relabel);
+    expect(out).toBe(L + '* x\n* [Docs](a.md)\n');
+  });
+
+  it('pairs an edited item with the twin whose checkbox matches', () => {
+    const out = afterEdit(L + '* x\n* [ ] Buy milk\n*  [X] Buy milk\n', deleteItemAt(1, 2), replaceText('Buy milk', 'Buy milk!'));
+    expect(out).toBe(L + '* x\n* [ ] Buy milk!\n');
   });
 });

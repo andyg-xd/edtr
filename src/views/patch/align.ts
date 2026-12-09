@@ -54,8 +54,10 @@ function walk<T>(
 }
 
 const SIMILAR = 0.5
-// Scoring a run costs one score per pair of its children; past this many the run is paired without it.
-const MAX_SCORED = 10_000
+// Scoring a run costs one score per pair of its children and reads all their text; past
+// these limits the run is paired as if nothing in it scored as similar.
+const MAX_SCORED_PAIRS = 10_000
+const MAX_SCORED_TEXT = 200_000
 
 /**
  * The in-order pairs of similar, pairable children in a run with the
@@ -109,7 +111,8 @@ function bestPairs<T>(
  * first pairs the similar children that give the largest total score;
  * what is left between them is paired by position only when both sides
  * have the same count, so an edit next to a deletion is not taken for the
- * deleted child.
+ * deleted child. `size` is what scoring a child costs; a run whose pairs
+ * or total size pass the limits is not scored.
  */
 export function alignChildren<T>(
   base: readonly T[],
@@ -117,6 +120,7 @@ export function alignChildren<T>(
   same: (a: T, b: T) => boolean,
   pairable: (a: T, b: T) => boolean = () => true,
   score?: (a: T, b: T) => number,
+  size: (x: T) => number = () => 0,
 ): AlignStep[] {
   const steps: AlignStep[] = []
   const replace = ([d0, d1]: Span, [i0, i1]: Span) => {
@@ -126,8 +130,16 @@ export function alignChildren<T>(
   const pairInOrder = (b: Span, n: Span) =>
     walk(base, next, b, n, pairable, (i, j) => steps.push({ kind: 'change', base: i, next: j }), replace)
   const pairLeftover = (b: Span, n: Span) => (b[1] - b[0] === n[1] - n[0] ? pairInOrder(b, n) : replace(b, n))
+  const scorable = ([b0, b1]: Span, [n0, n1]: Span) => {
+    if ((b1 - b0) * (n1 - n0) > MAX_SCORED_PAIRS) return false
+    let text = 0
+    for (let i = b0; i < b1; i++) text += size(base[i])
+    for (let j = n0; j < n1; j++) text += size(next[j])
+    return text <= MAX_SCORED_TEXT
+  }
   const pairRun = (b: Span, n: Span) => {
-    if (!score || (b[1] - b[0]) * (n[1] - n[0]) > MAX_SCORED) return pairInOrder(b, n)
+    if (!score) return pairInOrder(b, n)
+    if (!scorable(b, n)) return pairLeftover(b, n)
     let bi = b[0]
     let nj = n[0]
     for (const [i, j] of bestPairs(base, next, b, n, pairable, score)) {

@@ -180,7 +180,7 @@ describe('alignChildren', () => {
       ])
     })
 
-    it('skips scoring a run too large to score and pairs it as without a score', () => {
+    it('skips scoring a run with too many pairs and deletes and inserts its unequal counts', () => {
       const base = Array.from({ length: 101 }, (_, i) => `b${i}`)
       const next = Array.from({ length: 100 }, (_, i) => `n${i}`)
       let calls = 0
@@ -190,8 +190,26 @@ describe('alignChildren', () => {
       }
       const steps = alignChildren(base, next, eq, () => true, score)
       expect(calls).toBe(0)
-      expect(steps[0]).toEqual({ kind: 'change', base: 0, next: 0 })
-      expect(steps[steps.length - 1]).toEqual({ kind: 'delete', base: 100 })
+      expect(steps).toEqual([
+        ...base.map((_, i) => ({ kind: 'delete', base: i })),
+        ...next.map((_, i) => ({ kind: 'insert', next: i })),
+      ])
+    })
+
+    it('skips scoring a run with too much text', () => {
+      let calls = 0
+      const score = () => {
+        calls++
+        return 1
+      }
+      const size = () => 150_000
+      expect(alignChildren(['a', 'b'], ['c'], eq, () => true, score, size)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'delete', base: 1 },
+        { kind: 'insert', next: 0 },
+      ])
+      expect(alignChildren(['a'], ['c'], eq, () => true, score, size)).toEqual([{ kind: 'change', base: 0, next: 0 }])
+      expect(calls).toBe(0)
     })
   })
 })

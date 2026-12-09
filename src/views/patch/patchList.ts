@@ -1,10 +1,8 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import { serializeBlocks } from '../markdownSerializer';
-import { alignChildren } from './align';
+import { alignNodes } from './alignNodes';
 import { type EmitStep, end, layoutRun, lineStart, start } from './layoutRun';
 import { patchBlocks } from './patchBlocks';
-import { sameContent } from './sameContent';
-import { contentSimilarity } from './similarity';
 import { prefixLines } from './source';
 import type { MdNode, RewriteCtx } from './types';
 
@@ -97,13 +95,7 @@ export function patchList(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Rew
 
   const numberFor = numbering(md, block, baseline);
   let prev: number | null = null;
-  const steps = alignChildren(
-    baseBlock.content.content,
-    block.content.content,
-    (a, b) => sameContent(a, b),
-    (a, b) => a.type === b.type,
-    contentSimilarity,
-  );
+  const steps = alignNodes(baseBlock, block);
   const lastGap = items.length > 1 ? baseline.slice(end(items[0]), lineStart(baseline, start(items[1]))) : '\n';
 
   const body = layoutRun(steps, items, baseline, { from: start(md), outer, contPrefix: outer }, lastGap, (step, n, owner) => {
