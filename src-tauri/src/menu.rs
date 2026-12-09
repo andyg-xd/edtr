@@ -743,19 +743,54 @@ mod view_menu_tests {
 mod wrap_accelerator_tests {
     use super::WRAP_ACCELERATOR;
 
-    #[test]
-    fn every_zoom_shortcut_names_a_key_the_menu_can_parse() {
-        // Tauri parses accelerators with `.parse().ok()`, so a key name muda
-        // does not know (as "Plus" was) is dropped silently: no shortcut and
-        // no error. These are the key tokens muda 0.19.3's `parse_key`
-        // accepts for these keys; "+" itself is not one, which is why ⌘+
-        // reaches Zoom In through the window's key handler instead.
-        const PARSEABLE: [&str; 6] = ["=", "Equal", "-", "Minus", "0", "Digit0"];
-        for acc in [super::ZOOM_IN_ACCELERATOR, super::ZOOM_OUT_ACCELERATOR, super::ZOOM_RESET_ACCELERATOR] {
-            let (mods, key) = acc.rsplit_once('+').filter(|(_, k)| !k.is_empty()).unwrap_or(("", acc));
-            assert_eq!(mods, "CmdOrCtrl", "{acc}");
-            assert!(PARSEABLE.contains(&key), "{acc}: key {key:?} is not one muda parses");
+    /// Every accelerator the menu builds, read from this file's own source:
+    /// string literals passed as `Some("…")`, and `Some(NAME_ACCELERATOR)`
+    /// resolved through its `const`. Reading the source means a new menu item
+    /// is checked without anyone remembering to list it.
+    fn menu_accelerators() -> Vec<String> {
+        let src = include_str!("menu.rs");
+        let src = &src[..src.find("#[cfg(test)]").expect("test section")];
+        let const_value = |name: &str| -> String {
+            let decl = format!("pub const {name}: &str = \"");
+            let at = src.find(&decl).unwrap_or_else(|| panic!("no const {name}")) + decl.len();
+            src[at..at + src[at..].find('"').unwrap()].to_string()
+        };
+        // Line by line would miss an item whose call spans lines (Wrap Lines does).
+        let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        let mut out = Vec::new();
+        for (at, _) in code.match_indices("Some(") {
+            let arg = &code[at + 5..];
+            let arg = &arg[..arg.find(')').unwrap()];
+            if let Some(lit) = arg.strip_prefix('"') {
+                out.push(lit.trim_end_matches('"').to_string());
+            } else if arg.ends_with("_ACCELERATOR") {
+                out.push(const_value(arg));
+            }
         }
+        out
+    }
+
+    #[test]
+    fn every_menu_shortcut_parses_with_the_menu_library() {
+        // Tauri parses accelerators with `.parse().ok()`, so one muda cannot
+        // parse ("CmdOrCtrl+Plus" was) is dropped silently: no shortcut and
+        // no error. Parse each with muda itself.
+        let all = menu_accelerators();
+        // 13 written inline (Quit through Redo), plus Wrap Lines and the
+        // three zoom items: a scan that finds fewer has stopped reading.
+        assert!(all.len() >= 17, "found only {all:?}");
+        for acc in &all {
+            assert!(acc.parse::<muda::accelerator::Accelerator>().is_ok(), "muda cannot parse {acc:?}");
+        }
+    }
+
+    #[test]
+    fn the_shortcut_that_broke_zoom_in_does_not_parse() {
+        assert!("CmdOrCtrl+Plus".parse::<muda::accelerator::Accelerator>().is_err());
+    }
+
+    #[test]
+    fn zoom_shortcuts_are_command_equals_minus_and_zero() {
         assert_eq!(super::ZOOM_IN_ACCELERATOR, "CmdOrCtrl+=");
         assert_eq!(super::ZOOM_OUT_ACCELERATOR, "CmdOrCtrl+-");
         assert_eq!(super::ZOOM_RESET_ACCELERATOR, "CmdOrCtrl+0");

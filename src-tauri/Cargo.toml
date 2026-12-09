@@ -45,3 +45,8 @@ notify = "6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSUserDefaults", "NSDictionary", "NSString", "NSValue"] }
 
+# Test-only. Tauri parses menu accelerators with muda and drops one it cannot
+# parse silently (`.parse().ok()`), so the menu tests parse every accelerator
+# with muda itself. Pinned to the version Tauri already builds in.
+[dev-dependencies]
+muda = { version = "=0.19.3", default-features = false }
