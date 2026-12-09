@@ -54,14 +54,62 @@ function walk<T>(
 }
 
 const SIMILAR = 0.5
+// Scoring a run costs one score per pair of its children; past this many the run is paired without it.
+const MAX_SCORED = 10_000
+
+/**
+ * The in-order pairs of similar, pairable children in a run with the
+ * largest total score. On an exact tie the later base child is paired.
+ */
+function bestPairs<T>(
+  base: readonly T[],
+  next: readonly T[],
+  [b0, b1]: Span,
+  [n0, n1]: Span,
+  pairable: (a: T, b: T) => boolean,
+  score: (a: T, b: T) => number,
+): [number, number][] {
+  const n = b1 - b0
+  const m = n1 - n0
+  const s: number[][] = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: m }, (_, j) => {
+      if (!pairable(base[b0 + i], next[n0 + j])) return 0
+      const v = score(base[b0 + i], next[n0 + j])
+      return v >= SIMILAR ? v : 0
+    }),
+  )
+  // best[i][j] = largest total over base[b0 + i..b1] and next[n0 + j..n1]
+  const best: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], s[i][j] > 0 ? s[i][j] + best[i + 1][j + 1] : 0)
+    }
+  }
+  const pairs: [number, number][] = []
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (best[i + 1][j] === best[i][j]) {
+      i++ // leaving this base child unpaired costs nothing, so a later one takes the pair
+    } else if (s[i][j] > 0 && s[i][j] + best[i + 1][j + 1] === best[i][j]) {
+      pairs.push([b0 + i, n0 + j])
+      i++
+      j++
+    } else {
+      j++
+    }
+  }
+  return pairs
+}
 
 /**
  * Pairs `base` with `next` in order: equal children are kept; within each
  * run of unequal ones, children that `pairable` allows are paired as a
  * change, and the rest are deleted and inserted. With a `score`, a run
- * first pairs, in order, the children that score as similar; what is left
- * between them is paired by position only when both sides have the same
- * count, so an edit next to a deletion is not taken for the deleted child.
+ * first pairs the similar children that give the largest total score;
+ * what is left between them is paired by position only when both sides
+ * have the same count, so an edit next to a deletion is not taken for the
+ * deleted child.
  */
 export function alignChildren<T>(
   base: readonly T[],
@@ -79,18 +127,14 @@ export function alignChildren<T>(
     walk(base, next, b, n, pairable, (i, j) => steps.push({ kind: 'change', base: i, next: j }), replace)
   const pairLeftover = (b: Span, n: Span) => (b[1] - b[0] === n[1] - n[0] ? pairInOrder(b, n) : replace(b, n))
   const pairRun = (b: Span, n: Span) => {
-    if (!score) return pairInOrder(b, n)
+    if (!score || (b[1] - b[0]) * (n[1] - n[0]) > MAX_SCORED) return pairInOrder(b, n)
     let bi = b[0]
     let nj = n[0]
-    for (let i = b[0]; i < b[1]; i++) {
-      for (let j = nj; j < n[1]; j++) {
-        if (!pairable(base[i], next[j]) || score(base[i], next[j]) < SIMILAR) continue
-        pairLeftover([bi, i], [nj, j])
-        steps.push({ kind: 'change', base: i, next: j })
-        bi = i + 1
-        nj = j + 1
-        break
-      }
+    for (const [i, j] of bestPairs(base, next, b, n, pairable, score)) {
+      pairLeftover([bi, i], [nj, j])
+      steps.push({ kind: 'change', base: i, next: j })
+      bi = i + 1
+      nj = j + 1
     }
     pairLeftover([bi, b[1]], [nj, n[1]])
   }

@@ -157,4 +157,41 @@ describe('alignChildren', () => {
       expect(steps).toContainEqual({ kind: 'change', base: 6, next: 5 })
     })
   })
+  describe('with a similarity score, choosing the best pairing', () => {
+    // The share of the longer string covered by the common prefix.
+    const prefixScore = (a: string, b: string) => {
+      let k = 0
+      while (k < a.length && k < b.length && a[k] === b[k]) k++
+      return k / Math.max(a.length, b.length)
+    }
+
+    it('pairs the most similar child, not the first similar one', () => {
+      expect(alignChildren(['abc', 'abcd'], ['abcd!', 'zz'], eq, () => true, prefixScore)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'change', base: 1, next: 0 },
+        { kind: 'insert', next: 1 },
+      ])
+    })
+
+    it('pairs the later of two equally similar children', () => {
+      expect(alignChildren(['abc', 'abc'], ['abcd'], eq, () => true, prefixScore)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'change', base: 1, next: 0 },
+      ])
+    })
+
+    it('skips scoring a run too large to score and pairs it as without a score', () => {
+      const base = Array.from({ length: 101 }, (_, i) => `b${i}`)
+      const next = Array.from({ length: 100 }, (_, i) => `n${i}`)
+      let calls = 0
+      const score = (a: string, b: string) => {
+        calls++
+        return a === 'b100' && b === 'n0' ? 1 : 0
+      }
+      const steps = alignChildren(base, next, eq, () => true, score)
+      expect(calls).toBe(0)
+      expect(steps[0]).toEqual({ kind: 'change', base: 0, next: 0 })
+      expect(steps[steps.length - 1]).toEqual({ kind: 'delete', base: 100 })
+    })
+  })
 })

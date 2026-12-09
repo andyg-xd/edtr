@@ -4,7 +4,7 @@ import { alignChildren } from './align';
 import { type EmitStep, end, layoutRun, lineStart, start } from './layoutRun';
 import { patchBlocks } from './patchBlocks';
 import { sameContent } from './sameContent';
-import { textSimilarity } from './similarity';
+import { contentSimilarity } from './similarity';
 import { prefixLines } from './source';
 import type { MdNode, RewriteCtx } from './types';
 
@@ -102,7 +102,7 @@ export function patchList(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Rew
     block.content.content,
     (a, b) => sameContent(a, b),
     (a, b) => a.type === b.type,
-    textSimilarity,
+    contentSimilarity,
   );
   const lastGap = items.length > 1 ? baseline.slice(end(items[0]), lineStart(baseline, start(items[1]))) : '\n';
 

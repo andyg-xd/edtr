@@ -107,6 +107,22 @@ const appendParagraph = (needle: string, text: string): Edit => (state) => {
   return state.tr.insert($pos.after(d) - 1, liveSchema.nodes.paragraph.create(null, liveSchema.text(text)));
 };
 
+const setImageAlt = (src: string, alt: string): Edit => (state) => {
+  let pos = -1;
+  state.doc.descendants((node, p) => {
+    if (pos === -1 && node.type.name === 'image' && node.attrs.src === src) pos = p;
+  });
+  return state.tr.setNodeAttribute(pos, 'alt', alt);
+};
+
+const deleteItemWithImage = (src: string): Edit => (state) => {
+  let found: { from: number; to: number } | null = null;
+  state.doc.descendants((node, p) => {
+    if (!found && node.type.name === 'listItem' && node.firstChild?.firstChild?.attrs.src === src) found = { from: p, to: p + node.nodeSize };
+  });
+  return state.tr.delete(found!.from, found!.to);
+};
+
 const tick = (needle: string): Edit => (state) => {
   const { $pos, d } = itemDepth(state, needle);
   return state.tr.setNodeAttribute($pos.before(d), 'checked', true);
@@ -258,9 +274,9 @@ describe('list write-back pairs an edited item with itself, not a deleted neighb
     );
   });
 
-  it('writes a retyped item as new, in its neighbour\'s style, when the item before it is deleted', () => {
+  it('keeps a retyped item\'s own spacing when the item before it is deleted', () => {
     expect(afterEdit(L + '* one\n*  two\n*   three\n', deleteItem('two'), replaceText('three', 'tres'))).toBe(
-      L + '* one\n* tres\n',
+      L + '* one\n*   tres\n',
     );
   });
 
@@ -286,5 +302,29 @@ describe('list write-back builds an item\'s new lines from its own line', () => 
 
   it('puts a new paragraph at the content column of an item in a quote', () => {
     expect(afterEdit(L + '>  * one\n> * two\n', appendParagraph('two', 'p2'))).toBe(L + '>  * one\n> * two\n>\n>   p2\n');
+  });
+});
+
+describe('list write-back pairs an edited item with the most similar original', () => {
+  it('keeps the edited item\'s own nested list, not a similar deleted item\'s', () => {
+    const src = L + '* Step 1\n  + keep   x\n* Step 2\n  - keep   x\n';
+    expect(afterEdit(src, deleteItem('Step 1'), replaceText('Step 2', 'Step 2b'))).toBe(L + '* Step 2b\n  - keep   x\n');
+  });
+
+  it('keeps the edited item\'s own spacing and checkbox, not a similar deleted item\'s', () => {
+    const src = L + '* [ ] Buy the milk\n*   [X] Buy the eggs\n';
+    expect(afterEdit(src, deleteItem('Buy the milk'), replaceText('Buy the eggs', 'Buy the eggs!'))).toBe(
+      L + '*   [X] Buy the eggs!\n',
+    );
+  });
+
+  it('keeps the edited item\'s own number, not a similar deleted item\'s', () => {
+    const src = '3. Step one\n7. Step two\n9. Step three\n';
+    expect(afterEdit(src, deleteItem('Step two'), replaceText('Step three', 'Step three!'))).toBe('3. Step one\n9. Step three!\n');
+  });
+
+  it('tells pictures apart by their address, not their empty text', () => {
+    const src = L + '* ![](a.png)\n*   ![](b.png)\n';
+    expect(afterEdit(src, deleteItemWithImage('a.png'), setImageAlt('b.png', 'B'))).toBe(L + '*   ![B](b.png)\n');
   });
 });

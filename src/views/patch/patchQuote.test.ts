@@ -160,6 +160,15 @@ describe('blockquote write-back keeps untouched lines as written', () => {
     expect(afterEdit('- lead\n\n> p\n>\n> >  deep\n', edit)).toBe('- lead\n\n> >  deeper\n');
   });
 
+  it('keeps an edited paragraph\'s own line, not a similar deleted paragraph\'s', () => {
+    const edit = (state: EditorState) => {
+      const tr = deleteParagraph('item a')(state);
+      const pos = posOfText(tr.doc, 'item b');
+      return tr.insertText('item bb', pos, pos + 6);
+    };
+    expect(afterEdit('> item a\n>\n>   item b\n>\n> tail\n', edit)).toBe('>   item bb\n>\n> tail\n');
+  });
+
   it('falls back when the quote cannot be located', () => {
     const src = '> a\n';
     const block = docFor(src).child(0);

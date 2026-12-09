@@ -21,5 +21,22 @@ export function bigramDice(a: string, b: string): number {
   return (2 * shared) / total;
 }
 
-/** How alike two nodes' text is, for telling an edited child from a replaced one. */
-export const textSimilarity = (a: PMNode, b: PMNode): number => bigramDice(a.textContent, b.textContent);
+// Where a node sits in the source, and the picture address derived from it, say nothing about its content.
+const IGNORED = new Set(['srcFrom', 'srcTo', 'blockId', 'displaySrc']);
+const signatures = new WeakMap<PMNode, string>();
+
+/** A node's content as text: its text, plus every node's type and attributes (a picture's address, a box's tick). */
+export function signature(node: PMNode): string {
+  if (node.isText) return node.text ?? '';
+  let sig = signatures.get(node);
+  if (sig === undefined) {
+    const attrs = Object.entries(node.attrs).filter(([key]) => !IGNORED.has(key));
+    sig = `\u0000${node.type.name}${JSON.stringify(Object.fromEntries(attrs))}`;
+    node.forEach((child) => (sig += signature(child)));
+    signatures.set(node, sig);
+  }
+  return sig;
+}
+
+/** How alike two nodes are, for telling an edited child from a replaced one. */
+export const contentSimilarity = (a: PMNode, b: PMNode): number => bigramDice(signature(a), signature(b));
