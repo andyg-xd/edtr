@@ -18,10 +18,17 @@ interface SidebarShellProps {
  * Owns which pane shows and nothing else — it builds neither pane, because
  * only the caller has the documents.
  */
+/**
+ * The pane the sidebar shows. With no files, "files" is not a reachable state:
+ * a window with one document must never show an empty pane and no way out of
+ * it. Callers that act on which pane is visible must ask this, not `mode`.
+ */
+export function shownSidebarMode(hasFiles: boolean, mode: SidebarMode): SidebarMode {
+  return hasFiles ? mode : 'outline';
+}
+
 export function SidebarShell({ hasFiles, mode, onSetMode, files, outline }: SidebarShellProps) {
-  // With no files, "files" is not a reachable state — a window with one
-  // document must never show an empty pane and no way out of it.
-  const showing: SidebarMode = hasFiles ? mode : 'outline';
+  const showing = shownSidebarMode(hasFiles, mode);
   return (
     <div className="sidebar-shell">
       {hasFiles && (

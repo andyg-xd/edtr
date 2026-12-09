@@ -9,7 +9,7 @@ import { CloseGuard } from './CloseGuard';
 import { OverwriteGuard } from './OverwriteGuard';
 import { Sidebar } from './Sidebar';
 import { FolderSidebar } from './FolderSidebar';
-import { SidebarShell } from './SidebarShell';
+import { SidebarShell, shownSidebarMode } from './SidebarShell';
 import { OutlinePanel } from '../outline/OutlinePanel';
 import type { OutlineEntry } from '../outline/types';
 import type { SidebarMode } from './SidebarShell';
@@ -753,7 +753,7 @@ export function EditorWindow() {
                 onOutlineChange={handleOutlineChange}
                 // Skip the outline's full-document parse entirely when its
                 // panel is not on screen.
-                outlineVisible={sidebarOpen && sidebarMode === 'outline'}
+                outlineVisible={sidebarOpen && shownSidebarMode(hasFiles, sidebarMode) === 'outline'}
                 effectiveTheme={themeEffective}
                 codeWrap={codeWrap}
                 docZoom={zoom.docZoom}
