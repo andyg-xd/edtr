@@ -6,6 +6,8 @@ import { serializeBlock } from './markdownSerializer';
 import { serializeHtmlBlock } from './htmlSerializer';
 import { toLiveHtml } from './htmlModel';
 import { ticksOnlyText } from './taskTicks';
+import { parseMarkdownAst } from '../doc/parse';
+import { patchContainer } from './patch/patchContainer';
 
 /** Build the read-only Live document from source (or signal degrade). */
 export function toLive(source: string, docPath: string | null = null): LiveResult {
@@ -54,7 +56,12 @@ type BaselineRef = { id: string; from: number; to: number; index: number; node: 
 
 type ReconcileOpts = {
   serialize: (block: PMNode) => string;
-  rewriteDirty?: (block: PMNode, baseBlock: PMNode, baseText: string) => string | null;
+  rewriteDirty?: (
+    block: PMNode,
+    baseBlock: PMNode,
+    baseText: string,
+    range: { from: number; to: number },
+  ) => string | null;
   separator: string;
   buildBaseline: () => PMNode;
 };
@@ -102,7 +109,7 @@ function reconcile(
     const text =
       ref && !isDirty
         ? baseText
-        : (ref && opts.rewriteDirty?.(block, ref.node, baseText)) ?? opts.serialize(block);
+        : (ref && opts.rewriteDirty?.(block, ref.node, baseText, { from: ref.from, to: ref.to })) ?? opts.serialize(block);
     if (!first) {
       if (prev && ref && ref.index === prev.index + 1) {
         parts.push(baseline.slice(prev.to, ref.from)); // reuse exact baseline gap (no beautify)
@@ -125,14 +132,19 @@ export function writeBack(
   dirty: Set<string>,
   flavor: FlavorProfile,
   baselineDoc?: PMNode,
+  docPath: string | null = null,
 ): string {
+  let ast: unknown;
+  const parsed = () => (ast ??= parseMarkdownAst(baseline));
   return reconcile(
     doc,
     baseline,
     dirty,
     {
       serialize: (b) => serializeBlock(b, flavor),
-      rewriteDirty: ticksOnlyText,
+      rewriteDirty: (b, base, text, range) =>
+        ticksOnlyText(b, base, text) ??
+        patchContainer(b, base, { baseline, ...range, flavor, docPath, ast: parsed }),
       separator: '\n\n',
       buildBaseline: () => {
         const r = buildLiveDoc(baseline);

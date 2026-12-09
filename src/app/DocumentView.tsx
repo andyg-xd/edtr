@@ -490,7 +490,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, DocumentViewProps>(fu
     try {
       const newSource = session.format === 'html'
         ? htmlWriteBack(liveDocRef.current, liveBaselineRef.current, liveDirtyRef.current, liveBaselineDocRef.current ?? undefined)
-        : writeBack(liveDocRef.current, liveBaselineRef.current, liveDirtyRef.current, detectFlavor(liveBaselineRef.current, 'markdown'), liveBaselineDocRef.current ?? undefined);
+        : writeBack(liveDocRef.current, liveBaselineRef.current, liveDirtyRef.current, detectFlavor(liveBaselineRef.current, 'markdown'), liveBaselineDocRef.current ?? undefined, session.path ?? null);
       // The marks are not cleared here: they are relative to the baseline, so
       // a later flush still needs them to keep this text.
       session.setCurrentText(newSource);
