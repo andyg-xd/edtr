@@ -3,7 +3,6 @@ import { patchList } from './patchList';
 import { patchQuote } from './patchQuote';
 import { patchTable } from './patchTable';
 import { findNodeAt, linePrefix } from './source';
-import { verifyInContext } from './verify';
 import type { RewriteCtx } from './types';
 
 function patch(block: PMNode, baseBlock: PMNode, ctx: RewriteCtx): string | null {
@@ -27,13 +26,14 @@ function patch(block: PMNode, baseBlock: PMNode, ctx: RewriteCtx): string | null
 }
 
 /**
- * The container's new source with only its changed children rewritten, or
- * null when it cannot be done exactly (the caller then rewrites the block).
+ * A candidate for the container's new source with only its changed children
+ * rewritten, or null when it cannot be done (the caller then rewrites the
+ * block). Not yet checked: the caller writes it only once the whole output
+ * parses back to the editor's block (`mismatched`).
  */
 export function patchContainer(block: PMNode, baseBlock: PMNode, ctx: RewriteCtx): string | null {
   try {
-    const candidate = patch(block, baseBlock, ctx);
-    return candidate !== null && verifyInContext(candidate, block, ctx) ? candidate : null;
+    return patch(block, baseBlock, ctx);
   } catch {
     return null;
   }

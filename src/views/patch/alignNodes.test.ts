@@ -20,7 +20,7 @@ describe('alignNodes', () => {
       Array.from({ length: 100 }, (_, i) => item(i, '!')).filter((_, i) => i !== 50),
     );
     const started = performance.now();
-    const steps = alignNodes(base, next);
+    const steps = alignNodes(base, next)!;
     const took = performance.now() - started;
     expect(steps.filter((s) => s.kind === 'change')).toHaveLength(99);
     expect(steps).toContainEqual({ kind: 'delete', base: 50 });

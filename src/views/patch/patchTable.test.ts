@@ -10,7 +10,8 @@ import { detectFlavor } from '../../doc/flavor';
 import { parseMarkdownAst } from '../../doc/parse';
 import { addColumn, addRow, deleteColumn, deleteRow, setColumnAlign } from '../../commands/markdownTableCommands';
 import { patchContainer } from './patchContainer';
-import { verifyInContext } from './verify';
+import { columnSources } from './tableColumns';
+import { mismatched } from './verify';
 
 type Step = (state: EditorState) => EditorState;
 
@@ -133,16 +134,8 @@ describe('patchTable: the brief', () => {
   it('escapes a pipe typed into a cell', () => {
     const out = afterEdit(T, replaceText('apple', 'a|b'));
     expect(out).toBe(T.replace('| apple  |   3 |', '| a\\|b  |   3 |'));
-    const { base, next } = edited(T, [replaceText('apple', 'a|b')]);
-    const ctx = {
-      baseline: T,
-      from: base.child(0).attrs.srcFrom as number,
-      to: base.child(0).attrs.srcTo as number,
-      flavor: detectFlavor(T, 'markdown'),
-      docPath: null,
-      ast: () => parseMarkdownAst(T),
-    };
-    expect(verifyInContext(out.slice(ctx.from, out.length - (T.length - ctx.to)), next.doc.child(0), ctx)).toBe(true);
+    const { next } = edited(T, [replaceText('apple', 'a|b')]);
+    expect(mismatched(out, [{ at: 0, text: out.slice(0, -1), block: next.doc.child(0) }], null)).toEqual([]);
   });
 
   it('keeps a table without edge pipes', () => {
@@ -308,20 +301,27 @@ describe('patchTable: column alignment identifies a column', () => {
     expect(afterEdit(T, cmdAt('apple', setColumnAlign('right')))).toBe(T.replace('|:-------|', '|-------:|'));
   });
 
+  // Two columns compete for one: X matches the header and 1200 body cells, Y matches 1202 body cells.
+  const LONG_ROWS = 2000;
+  const z = (i: number) => `z${i}`;
+  const LONG_BASE =
+    '| H | G |\n|:--|-----:|\n' +
+    Array.from({ length: LONG_ROWS }, (_, k) => {
+      const i = k + 1;
+      return `| ${i <= 1200 ? z(i) : `x${i}`} | ${i <= 1202 ? z(i) : `y${i}`} |`;
+    }).join('\n');
+  const LONG_NEXT = '| H |\n|-----:|\n' + Array.from({ length: LONG_ROWS }, (_, k) => `| ${z(k + 1)} |`).join('\n');
+
   it('a matching header never outweighs one more equal row, however long the table', () => {
-    // Two columns compete for one: X matches the header and 1200 body cells, Y matches 1202 body cells.
-    const rows = 2000;
-    const z = (i: number) => `z${i}`;
-    const base =
-      '| H | G |\n|:--|-----:|\n' +
-      Array.from({ length: rows }, (_, k) => {
-        const i = k + 1;
-        return `| ${i <= 1200 ? z(i) : `x${i}`} | ${i <= 1202 ? z(i) : `y${i}`} |`;
-      }).join('\n');
-    const next = '| H |\n|-----:|\n' + Array.from({ length: rows }, (_, k) => `| ${z(k + 1)} |`).join('\n');
-    const baseBlock = docFor(base).child(0);
-    const ctx = { baseline: base, from: 0, to: base.length, flavor: detectFlavor(base, 'markdown'), docPath: null, ast: () => parseMarkdownAst(base) };
-    expect(patchContainer(docFor(next).child(0), baseBlock, ctx)).toBe(next);
+    const base = docFor(LONG_BASE).child(0);
+    const next = docFor(LONG_NEXT).child(0);
+    const rows = Array.from({ length: base.childCount }, (_, i) => ({ kind: 'change' as const, base: i, next: i }));
+    expect(columnSources(base, next, rows)!(0)).toBe(1);
+  });
+
+  it('falls back when every one of more than a thousand rows changed', () => {
+    const ctx = { baseline: LONG_BASE, from: 0, to: LONG_BASE.length, flavor: detectFlavor(LONG_BASE, 'markdown'), docPath: null, ast: () => parseMarkdownAst(LONG_BASE) };
+    expect(patchContainer(docFor(LONG_NEXT).child(0), docFor(LONG_BASE).child(0), ctx)).toBeNull();
   });
 });
 

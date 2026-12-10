@@ -148,7 +148,7 @@ describe('alignChildren', () => {
     })
 
     it('emits base and next indices in increasing order', () => {
-      const steps = alignChildren(['k', 'a1', 'b1', 'm', 'c1', 'd1', 'e1'], ['n0', 'k', 'b2', 'm', 'x', 'e2', 'z'], eq, () => true, score)
+      const steps = alignChildren(['k', 'a1', 'b1', 'm', 'c1', 'd1', 'e1'], ['n0', 'k', 'b2', 'm', 'x', 'e2', 'z'], eq, () => true, score)!
       const bases = steps.flatMap((s) => (s.kind === 'insert' ? [] : [s.base]))
       const nexts = steps.flatMap((s) => (s.kind === 'delete' ? [] : [s.next]))
       expect(bases).toEqual([0, 1, 2, 3, 4, 5, 6])
@@ -210,6 +210,34 @@ describe('alignChildren', () => {
       ])
       expect(alignChildren(['a'], ['c'], eq, () => true, score, size)).toEqual([{ kind: 'change', base: 0, next: 0 }])
       expect(calls).toBe(0)
+    })
+  })
+  describe('trimming the equal ends', () => {
+    it('compares only the ends and the children between them', () => {
+      const base = Array.from({ length: 3000 }, (_, i) => `c${i}`)
+      const next = base.map((c, i) => (i === 1500 ? 'edited' : c))
+      let calls = 0
+      const steps = alignChildren(base, next, (a, b) => {
+        calls++
+        return a === b
+      })!
+      expect(steps.filter((s) => s.kind !== 'keep')).toEqual([{ kind: 'change', base: 1500, next: 1500 }])
+      expect(calls).toBeLessThan(10_000)
+    })
+
+    it('keeps the earlier of two equal children when trimming both ends', () => {
+      expect(alignChildren(['a', 'x', 'a'], ['a'], eq)).toEqual([
+        { kind: 'keep', base: 0, next: 0 },
+        { kind: 'delete', base: 1 },
+        { kind: 'delete', base: 2 },
+      ])
+    })
+
+    it('gives up on more than a million pairs between the equal ends', () => {
+      const base = ['same', ...Array.from({ length: 1001 }, (_, i) => `b${i}`), 'end']
+      const next = ['same', ...Array.from({ length: 1000 }, (_, i) => `n${i}`), 'end']
+      expect(alignChildren(base, next, eq)).toBeNull()
+      expect(alignChildren(base.slice(0, 1000), next.slice(0, 1000), eq)).not.toBeNull()
     })
   })
 })

@@ -85,6 +85,7 @@ export function patchTable(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Re
   if (!delim || delim.cells.length !== baseBlock.child(0).childCount) return null;
 
   const steps = alignNodes(baseBlock, block, IGNORE_CELL_ATTRS);
+  if (!steps) return null;
   const source = columnSources(baseBlock, block, steps);
   if (!source) return null;
   const width = baseBlock.child(0).childCount;

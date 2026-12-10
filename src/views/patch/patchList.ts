@@ -96,6 +96,7 @@ export function patchList(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Rew
   const numberFor = numbering(md, block, baseline);
   let prev: number | null = null;
   const steps = alignNodes(baseBlock, block);
+  if (!steps) return null;
   const lastGap = items.length > 1 ? baseline.slice(end(items[0]), lineStart(baseline, start(items[1]))) : '\n';
 
   const body = layoutRun(steps, items, baseline, { from: start(md), outer, contPrefix: outer }, lastGap, (step, n, owner) => {

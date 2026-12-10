@@ -112,11 +112,17 @@ export function columnSources(base: PMNode, next: PMNode, rowSteps: readonly Ali
     return (k) => (k < map.length ? map[k] : unmoved ? k : undefined);
   };
 
-  const [anchors, ...others] = extremePairings(was.length, now.length, equal);
-  if (was.length === now.length && was.filter((_, k) => equal(k, k)).length >= anchors.length) {
+  const sameCount = was.length === now.length;
+  const inPlace = sameCount ? was.filter((_, k) => equal(k, k)).length : 0;
+  const pairInPlace = () => {
     map.forEach((_, k) => (map[k] = k));
     return done();
-  }
+  };
+  // Anchoring every column can only pair each in place, so with at most one column unequal in
+  // place the anchors cannot outnumber the columns equal in place, and need not be looked for.
+  if (sameCount && inPlace >= was.length - 1) return pairInPlace();
+  const [anchors, ...others] = extremePairings(was.length, now.length, equal);
+  if (sameCount && inPlace >= anchors.length) return pairInPlace();
   if (others.some((other) => !samePairs(other, anchors))) return null;
 
   const texts = (table: PMNode) => columnTexts(table).map((text, index): Column => ({ index, text }));
@@ -133,6 +139,7 @@ export function columnSources(base: PMNode, next: PMNode, rowSteps: readonly Ali
   let k0 = 0;
   for (const [j1, k1] of [...anchors, [was.length, now.length] as Pair]) {
     const run = alignChildren(baseColumns.slice(j0, j1), nextColumns.slice(k0, k1), () => false, () => true, score, (c) => c.text.length);
+    if (!run) return null;
     if (run.some((step) => step.kind === 'insert') && run.some((step) => step.kind === 'delete')) return null;
     for (const step of run) if (step.kind === 'change') map[k0 + step.next] = j0 + step.base;
     if (j1 < was.length) map[k1] = j1;

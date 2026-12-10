@@ -53,6 +53,7 @@ export function patchBlocks(
   if (mdChildren.length === 0 || mdChildren.length !== base.childCount) return null;
   const { baseline } = ctx;
   const steps = alignNodes(base, next);
+  if (!steps) return null;
   return layoutRun(steps, mdChildren, baseline, run, '\n' + run.contPrefix.trimEnd() + '\n', (step) => {
     if (step.kind === 'keep') return baseline.slice(start(mdChildren[step.base]), end(mdChildren[step.base]));
     const child = next.child(step.next);
