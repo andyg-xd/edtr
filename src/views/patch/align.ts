@@ -109,8 +109,11 @@ function bestPairs<T>(
 /**
  * Pairs `base` with `next` in order: equal children are kept; within each
  * run of unequal ones, children that `pairable` allows are paired as a
- * change, and the rest are deleted and inserted. With a `score`, a run
- * first pairs the similar children that give the largest total score;
+ * change, and the rest are deleted and inserted. With a `text`, a new child
+ * whose text is one original child's followed by the next one's is those
+ * two joined, as Backspace leaves them: it pairs with the first, whatever
+ * the score, and the second is deleted. With a `score`, a run then pairs
+ * the similar children that give the largest total score;
  * what is left between them is paired by position only when both sides
  * have the same count, so an edit next to a deletion is not taken for the
  * deleted child. `size` is what scoring a child costs; a run
@@ -124,6 +127,7 @@ export function alignChildren<T>(
   pairable: (a: T, b: T) => boolean = () => true,
   score?: (a: T, b: T) => number,
   size: (x: T) => number = () => 0,
+  text?: (x: T) => string,
 ): AlignStep[] | null {
   // The equal children at the start are matched first, so of two equal ones the earlier stays.
   let head = 0;
@@ -168,8 +172,48 @@ export function alignChildren<T>(
     pairLeftover([bi, b[1]], [nj, n[1]]);
   };
 
+  const baseText: string[] = [];
+  const nextText: string[] = [];
+  const textOf = (xs: readonly T[], memo: string[], i: number) => (memo[i] ??= text!(xs[i]));
+  // In order, each new child that is two adjacent originals joined, both with text.
+  const joins = ([b0, b1]: Span, [n0, n1]: Span): [number, number][] => {
+    const pairs: [number, number][] = [];
+    if (!text) return pairs;
+    let from = b0;
+    for (let j = n0; j < n1; j++) {
+      const joined = textOf(next, nextText, j);
+      for (let i = from; i + 1 < b1; i++) {
+        const first = textOf(base, baseText, i);
+        const second = textOf(base, baseText, i + 1);
+        if (
+          first !== '' &&
+          second !== '' &&
+          joined.length === first.length + second.length &&
+          joined === first + second &&
+          pairable(base[i], next[j])
+        ) {
+          pairs.push([i, j]);
+          from = i + 2;
+          break;
+        }
+      }
+    }
+    return pairs;
+  };
+  const pairRun = (b: Span, n: Span) => {
+    let bi = b[0];
+    let nj = n[0];
+    for (const [i, j] of joins(b, n)) {
+      pairScored([bi, i], [nj, j]);
+      steps.push({ kind: 'change', base: i, next: j }, { kind: 'delete', base: i + 1 });
+      bi = i + 2;
+      nj = j + 1;
+    }
+    pairScored([bi, b[1]], [nj, n[1]]);
+  };
+
   for (let k = 0; k < head; k++) keep(k, k);
-  walk(base, next, [head, base.length - tail], [head, next.length - tail], same, keep, pairScored);
+  walk(base, next, [head, base.length - tail], [head, next.length - tail], same, keep, pairRun);
   for (let k = tail; k > 0; k--) keep(base.length - k, next.length - k);
   return steps;
 }

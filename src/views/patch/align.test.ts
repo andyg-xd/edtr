@@ -240,4 +240,48 @@ describe('alignChildren', () => {
       expect(alignChildren(base.slice(0, 1000), next.slice(0, 1000), eq)).not.toBeNull()
     })
   })
+  describe('with a text, joining two children', () => {
+    const text = (s: string) => s
+    // Shares a first letter: enough to count as the same child edited.
+    const score = (a: string, b: string) => (a[0] === b[0] ? 1 : 0)
+
+    it('pairs two joined children with the first, whichever the score prefers', () => {
+      const firstLetter = (a: string, b: string) => (a[0] === b[0] ? 1 : 0.6)
+      expect(alignChildren(['Short', 'a much longer second item'], ['Shorta much longer second item'], eq, () => true, firstLetter, undefined, text)).toEqual([
+        { kind: 'change', base: 0, next: 0 },
+        { kind: 'delete', base: 1 },
+      ])
+      const longer = (a: string, b: string) => (b.endsWith(a) ? 1 : 0.6)
+      expect(alignChildren(['Short', 'a much longer second item'], ['Shorta much longer second item'], eq, () => true, longer, undefined, text)).toEqual([
+        { kind: 'change', base: 0, next: 0 },
+        { kind: 'delete', base: 1 },
+      ])
+    })
+
+    it('finds a join among other changes in the same run', () => {
+      const suffix = (a: string, b: string) => (b.endsWith(a) ? 1 : 0)
+      expect(alignChildren(['k', 'xa', 'yb', 'zc', 'm'], ['k', 'Xa', 'ybzc', 'm'], eq, () => true, suffix, undefined, text)).toEqual([
+        { kind: 'keep', base: 0, next: 0 },
+        { kind: 'change', base: 1, next: 1 },
+        { kind: 'change', base: 2, next: 2 },
+        { kind: 'delete', base: 3 },
+        { kind: 'keep', base: 4, next: 3 },
+      ])
+    })
+
+    it('is not a join when either child has no text', () => {
+      expect(alignChildren(['', 'ab'], ['ab!'], eq, () => true, score, undefined, text)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'change', base: 1, next: 0 },
+      ])
+    })
+
+    it('never joins into a child it may not pair with', () => {
+      expect(alignChildren(['ab', 'cd'], ['abcd'], eq, (a) => a !== 'ab', score, undefined, text)).toEqual([
+        { kind: 'delete', base: 0 },
+        { kind: 'delete', base: 1 },
+        { kind: 'insert', next: 0 },
+      ])
+    })
+  })
 })

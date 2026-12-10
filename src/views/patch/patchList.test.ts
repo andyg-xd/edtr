@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import type { Node as PMNode } from 'prosemirror-model';
 import { splitListItem } from 'prosemirror-schema-list';
+import { baseKeymap } from 'prosemirror-commands';
 import { liveSchema } from '../liveSchema';
 import { buildLiveDoc } from '../liveModel';
 import { blockIdentityPlugin } from '../blockIdentity';
@@ -130,6 +131,15 @@ const deleteItemAt = (index: number, k: number): Edit => (state) => {
   const list = state.doc.child(index);
   for (let i = 0; i < k; i++) from += list.child(i).nodeSize;
   return state.tr.delete(from, from + list.child(k).nodeSize);
+};
+
+// The caret at the start of `needle`, then the app's own Backspace, as the person presses it.
+const caretAt = (needle: string): Edit => (state) => state.tr.setSelection(TextSelection.create(state.doc, posOfText(state.doc, needle)));
+const backspace: Edit = (state) => {
+  let tr: Transaction | null = null;
+  baseKeymap.Backspace(state, (t) => (tr = t));
+  if (!tr) throw new Error('Backspace did nothing');
+  return tr;
 };
 
 // The line of `out` holding `needle`.
@@ -406,5 +416,43 @@ describe('list write-back never gives a retyped item a deleted item\'s style', (
   it('pairs an edited item with the twin whose checkbox matches', () => {
     const out = afterEdit(L + '* x\n* [ ] Buy milk\n*  [X] Buy milk\n', deleteItemAt(1, 2), replaceText('Buy milk', 'Buy milk!'));
     expect(out).toBe(L + '* x\n* [ ] Buy milk!\n');
+  });
+});
+
+describe('list write-back keeps the first item\'s style when Backspace joins two items', () => {
+  const SHORT_FIRST = L + '*   Short\n* a much longer second item\n';
+
+  it('one Backspace: the second item becomes the first one\'s second paragraph', () => {
+    expect(afterEdit(SHORT_FIRST, caretAt('a much longer second item'), backspace)).toBe(
+      L + '*   Short\n\n    a much longer second item\n',
+    );
+  });
+
+  it('two Backspaces: the two items\' text runs together in the first item', () => {
+    expect(afterEdit(SHORT_FIRST, caretAt('a much longer second item'), backspace, backspace)).toBe(
+      L + '*   Shorta much longer second item\n',
+    );
+  });
+
+  it('keeps the first item\'s number', () => {
+    const src = '3. x\n7.  Short\n12. a much longer third item\n';
+    expect(afterEdit(src, caretAt('a much longer third item'), backspace, backspace)).toBe('3. x\n7.  Shorta much longer third item\n');
+  });
+
+  it('keeps the first item\'s checkbox as spelled', () => {
+    const src = L + '* [X] Short\n* [ ] a much longer second item\n';
+    expect(afterEdit(src, caretAt('a much longer second item'), backspace, backspace)).toBe(L + '* [X] Shorta much longer second item\n');
+  });
+
+  it('keeps the first item\'s nested list as written', () => {
+    const src = L + '*   Top\n    + n1\n    +   n2\n* a much longer second item\n';
+    expect(afterEdit(src, caretAt('a much longer second item'), backspace, backspace)).toBe(
+      L + '*   Top\n    + n1\n    +   n2\n    +   a much longer second item\n',
+    );
+  });
+
+  it('joins a short second item onto a longer first one as before', () => {
+    const src = L + '* a much longer first item\n*   Short\n';
+    expect(afterEdit(src, caretAt('Short'), backspace, backspace)).toBe(L + '* a much longer first itemShort\n');
   });
 });

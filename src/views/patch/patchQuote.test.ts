@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { EditorState, type Transaction } from 'prosemirror-state';
+import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
+import { baseKeymap } from 'prosemirror-commands';
 import type { Node as PMNode } from 'prosemirror-model';
 import { liveSchema } from '../liveSchema';
 import { buildLiveDoc } from '../liveModel';
@@ -41,6 +42,19 @@ const replaceText = (needle: string, text: string) => (state: EditorState) => {
 const deleteParagraph = (needle: string) => (state: EditorState) => {
   const $pos = state.doc.resolve(posOfText(state.doc, needle));
   return state.tr.delete($pos.before(), $pos.after());
+};
+
+// The caret at the start of `needle`, then the app's own Backspace pressed `times` times, as one edit.
+const backspaceAt = (needle: string, times: number) => (state: EditorState) => {
+  const tr = state.tr.setSelection(TextSelection.create(state.doc, posOfText(state.doc, needle)));
+  let at = state.apply(tr);
+  for (let k = 0; k < times; k++) {
+    baseKeymap.Backspace(at, (t) => {
+      t.steps.forEach((step) => tr.step(step));
+      at = at.apply(t);
+    });
+  }
+  return tr;
 };
 
 const paragraph = (text: string) => liveSchema.nodes.paragraph.create(null, liveSchema.text(text));
@@ -192,5 +206,17 @@ describe('blockquote write-back keeps untouched lines as written', () => {
     const para = ctx.ast().children[0].children[0];
     expect(para.type).toBe('paragraph');
     expect(patchQuote(block, block, para, ctx, '')).toBeNull();
+  });
+});
+
+describe('blockquote write-back keeps the first paragraph\'s line when Backspace joins two', () => {
+  it('keeps the first paragraph\'s spacing after the marker', () => {
+    const src = '- lead\n\n>  Short\n>\n> a much longer second paragraph\n';
+    expect(afterEdit(src, backspaceAt('a much longer second paragraph', 1))).toBe('- lead\n\n>  Shorta much longer second paragraph\n');
+  });
+
+  it('joins a short second paragraph onto a longer first one as before', () => {
+    const src = '- lead\n\n>  a much longer first paragraph\n>\n> Short\n';
+    expect(afterEdit(src, backspaceAt('Short', 1))).toBe('- lead\n\n>  a much longer first paragraphShort\n');
   });
 });
