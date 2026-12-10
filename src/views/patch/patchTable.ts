@@ -26,6 +26,12 @@ function columnSignatures(table: PMNode): string[] {
   return sigs;
 }
 
+const aligns = (table: PMNode): (string | null)[] => {
+  const out: (string | null)[] = [];
+  table.child(0).forEach((cell) => out.push(cell.attrs.align as string | null));
+  return out;
+};
+
 interface Column {
   index: number;
   text: string;
@@ -35,11 +41,15 @@ const columns = (table: PMNode): Column[] => columnSignatures(table).map((text, 
 
 /**
  * Pairs whole columns, so that every row agrees on which column was added
- * or removed even where its own cells are empty. Two columns are as alike
- * as the share of paired rows in which their cells are equal; a matching
- * header, then their text, only break near-ties. A run of unpaired columns
- * holding both a removed and an added one cannot be told apart: null. A
- * cell past the header's width keeps its index only when no column moved.
+ * or removed even where its own cells are empty. Two columns are equal when
+ * their alignment and every paired row's cells are; otherwise they are as
+ * alike as the share of paired rows in which their cells are equal, and a
+ * matching header, then their text, only break ties within one row's share.
+ * When the count is unchanged and every column is still alike the one in
+ * its place, no column moved: only an alignment, or some cells, changed.
+ * A run of unpaired columns holding both a removed and an added one cannot
+ * be told apart: null. A cell past the header's width keeps its index only
+ * when no column moved.
  */
 function columnSources(base: PMNode, next: PMNode, rowSteps: readonly AlignStep[]): ColumnSource | null {
   const pairs: [number, number][] = [];
@@ -65,16 +75,23 @@ function columnSources(base: PMNode, next: PMNode, rowSteps: readonly AlignStep[
     const share = pairs.length ? agreeing(a.index, b.index) / pairs.length : 0;
     if (share < 0.5) return 0;
     const header = headerPaired && equalIn([0, 0], a.index, b.index) ? 2 : 0;
-    return share + (0.001 * (bigramDice(a.text, b.text) + header)) / 3;
+    return share + (0.001 * (bigramDice(a.text, b.text) + header)) / 3 / (pairs.length + 1);
   };
-  const steps = alignChildren(
-    columns(base),
-    columns(next),
-    (a, b) => pairs.length > 0 && agreeing(a.index, b.index) === pairs.length,
-    () => true,
-    score,
-    (c) => c.text.length,
-  );
+  const was = aligns(base);
+  const now = aligns(next);
+  const baseColumns = columns(base);
+  const nextColumns = columns(next);
+  const inPlace = was.length === now.length && baseColumns.every((c, k) => score(c, nextColumns[k]) > 0);
+  const steps = inPlace
+    ? baseColumns.map((_, k): AlignStep => ({ kind: 'change', base: k, next: k }))
+    : alignChildren(
+        baseColumns,
+        nextColumns,
+        (a, b) => was[a.index] === now[b.index] && pairs.length > 0 && agreeing(a.index, b.index) === pairs.length,
+        () => true,
+        score,
+        (c) => c.text.length,
+      );
 
   const map: (number | null)[] = new Array<number | null>(next.child(0).childCount).fill(null);
   let added = false;
@@ -93,11 +110,6 @@ function columnSources(base: PMNode, next: PMNode, rowSteps: readonly AlignStep[
   return (k) => (k < map.length ? map[k] : unmoved ? k : undefined);
 }
 
-const aligns = (table: PMNode): (string | null)[] => {
-  const out: (string | null)[] = [];
-  table.child(0).forEach((cell) => out.push(cell.attrs.align as string | null));
-  return out;
-};
 
 /**
  * The delimiter row with only what the edit requires rewritten: a column

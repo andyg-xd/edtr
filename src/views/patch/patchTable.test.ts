@@ -46,6 +46,18 @@ const replaceText = (needle: string, text: string): Step => (state) => {
   return state.apply(state.tr.insertText(text, pos, pos + needle.length));
 };
 
+// The cursor in the `n`th table cell of the document (rows in order, left to right), then a real table command.
+const cmdInCell = (n: number, cmd: Command): Step => (state) => {
+  const cells: number[] = [];
+  state.doc.descendants((node, p) => {
+    if (node.type.name === 'tableCell') cells.push(p + 1);
+  });
+  const s = state.apply(state.tr.setSelection(TextSelection.create(state.doc, cells[n])));
+  let out = s;
+  if (!cmd(s, (tr) => { out = s.apply(tr); })) throw new Error(`command refused in cell ${n}`);
+  return out;
+};
+
 // Typing at the cursor, as after a command that moved it into a new cell.
 const type = (text: string): Step => (state) => state.apply(state.tr.insertText(text));
 
@@ -259,6 +271,48 @@ describe('patchTable: column pairing', () => {
   it('falls back when columns were both removed and added with nothing to pair them', () => {
     const src = '| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n';
     expect(patched(src, 0, cmdAt('b', deleteColumn), cmdAt('c', deleteColumn), cmdAt('a', addColumn('right')))).toBeNull();
+  });
+});
+
+describe('patchTable: column alignment identifies a column', () => {
+  const EMPTY_ALIGNED = '| a |      |     |\n|---|:-----|----:|\n| 1 |      |     |\n';
+
+  it('a new column next to empty aligned columns leaves their delimiter cells as written', () => {
+    expect(afterEdit(EMPTY_ALIGNED, cmdAt('a', addColumn('right')))).toBe(
+      '| a |  |      |     |\n|---|---|:-----|----:|\n| 1 |  |      |     |\n',
+    );
+  });
+
+  it("an empty column's new alignment changes only its own delimiter cell", () => {
+    expect(afterEdit(EMPTY_ALIGNED, cmdInCell(1, setColumnAlign('center')))).toBe(
+      '| a |      |     |\n|---|:----:|----:|\n| 1 |      |     |\n',
+    );
+  });
+
+  it("an empty column set to its empty neighbour's alignment changes only its own delimiter cell", () => {
+    expect(afterEdit(EMPTY_ALIGNED, cmdInCell(1, setColumnAlign('right')))).toBe(
+      '| a |      |     |\n|---|-----:|----:|\n| 1 |      |     |\n',
+    );
+  });
+
+  it("a filled column's new alignment changes only its own delimiter cell", () => {
+    expect(afterEdit(T, cmdAt('apple', setColumnAlign('right')))).toBe(T.replace('|:-------|', '|-------:|'));
+  });
+
+  it('a matching header never outweighs one more equal row, however long the table', () => {
+    // Two columns compete for one: X matches the header and 1200 body cells, Y matches 1202 body cells.
+    const rows = 2000;
+    const z = (i: number) => `z${i}`;
+    const base =
+      '| H | G |\n|:--|-----:|\n' +
+      Array.from({ length: rows }, (_, k) => {
+        const i = k + 1;
+        return `| ${i <= 1200 ? z(i) : `x${i}`} | ${i <= 1202 ? z(i) : `y${i}`} |`;
+      }).join('\n');
+    const next = '| H |\n|-----:|\n' + Array.from({ length: rows }, (_, k) => `| ${z(k + 1)} |`).join('\n');
+    const baseBlock = docFor(base).child(0);
+    const ctx = { baseline: base, from: 0, to: base.length, flavor: detectFlavor(base, 'markdown'), docPath: null, ast: () => parseMarkdownAst(base) };
+    expect(patchContainer(docFor(next).child(0), baseBlock, ctx)).toBe(next);
   });
 });
 
