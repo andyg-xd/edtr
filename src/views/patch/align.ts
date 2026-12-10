@@ -6,6 +6,12 @@ export type AlignStep =
 
 type Span = [from: number, to: number];
 
+// The three longest-pairing walks break ties differently on purpose. `walk` keeps the
+// earliest equal child, so of two identical children the first one stays. `bestPairs`
+// gives an exact score tie to the later base child, which is the original of an edited
+// child that follows a deletion. `tableColumns` walks both ways and calls any
+// disagreement ambiguous, since a column pairing it cannot tell apart is not guessed.
+
 /**
  * Walks the longest common subsequence of `base[b]` and `next[n]` under
  * `same`, calling `match` for each paired index and `gap` for each run of

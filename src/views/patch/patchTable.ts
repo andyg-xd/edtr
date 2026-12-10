@@ -4,12 +4,9 @@ import { serializeTableCell } from '../markdownSerializer';
 import { alignNodes } from './alignNodes';
 import { end, layoutRun, lineStart, start } from './layoutRun';
 import { sameContent } from './sameContent';
-import { aligns, columnSources, type ColumnSource } from './tableColumns';
+import { aligns, columnSources, type ColumnSource, IGNORE_CELL_ATTRS } from './tableColumns';
 import { type CellText, delimiterContent, parseDelimiterRow, parseRow, type RowText, rowText } from './tableRow';
 import type { MdNode, RewriteCtx } from './types';
-
-// The editor stores a column's alignment on each of its cells, and the header flag on the first row's.
-const IGNORE_CELL_ATTRS = { ignoreCellAttrs: true };
 
 /**
  * The delimiter row with only what the edit requires rewritten: a column

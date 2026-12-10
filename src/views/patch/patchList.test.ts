@@ -184,6 +184,14 @@ describe('list write-back keeps untouched items as written', () => {
     expect(patched(src, 0, splitAfter('a', 'new'))).toBe('1. a\n2. new\n3. b\n4. c');
   });
 
+  it('keeps zero-padded numbers at their width when an item is deleted', () => {
+    expect(afterEdit('08. a\n09. b\n10. c\n', deleteItem('a'))).toBe('08. b\n09. c\n');
+  });
+
+  it('pads a new item\'s number like its neighbours\'', () => {
+    expect(afterEdit('07. a\n08. b\n', splitAfter('a', 'new'))).toBe('07. a\n08. new\n09. b\n');
+  });
+
   it('keeps a constant-number list constant', () => {
     expect(afterEdit('1. a\n1. b\n', splitAfter('a', 'new'))).toBe('1. a\n1. new\n1. b\n');
   });

@@ -4,12 +4,12 @@ import { sameContent } from './sameContent';
 import { bigramDice, signature } from './similarity';
 
 // The editor stores a column's alignment on each of its cells, and the header flag on the first row's.
-const IGNORE_CELL_ATTRS = { ignoreCellAttrs: true };
+export const IGNORE_CELL_ATTRS = { ignoreCellAttrs: true };
 
 /** For an edited column, the original column it came from, null for a new one, undefined when it cannot be told. */
 export type ColumnSource = (k: number) => number | null | undefined;
 
-type Pair = [number, number];
+export type Pair = [number, number];
 
 interface Column {
   index: number;
@@ -61,7 +61,7 @@ function earliestPairs(n: number, m: number, eq: (j: number, k: number) => boole
 }
 
 /** Every extreme longest pairing: earliest and latest, each skipping either side first. Two that differ mean it is ambiguous. */
-function extremePairings(n: number, m: number, eq: (j: number, k: number) => boolean): Pair[][] {
+export function extremePairings(n: number, m: number, eq: (j: number, k: number) => boolean): Pair[][] {
   const latest = (baseFirst: boolean) =>
     earliestPairs(n, m, (j, k) => eq(n - 1 - j, m - 1 - k), baseFirst)
       .map(([j, k]): Pair => [n - 1 - j, m - 1 - k])

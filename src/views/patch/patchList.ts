@@ -27,9 +27,19 @@ function withBox(head: string, checked: boolean | null): string | null {
   return `${m[1]}${m[2]}[${mark}]${m[4] ?? ' '}`;
 }
 
-// Leading zeros are kept when the number itself does not change.
-const withNumber = (text: string, num: number | null) =>
-  num === null ? text : text.replace(/^\d+/, (digits) => (Number(digits) === num ? digits : String(num)));
+// Leading zeros are kept when the number itself does not change, and a new number is padded to `width`.
+const withNumber = (text: string, num: number | null, width: number) =>
+  num === null ? text : text.replace(/^\d+/, (digits) => (Number(digits) === num ? digits : String(num).padStart(width, '0')));
+
+const digitsOf = (md: MdNode, baseline: string): string[] =>
+  md.children.map((item: MdNode) => /^\d+/.exec(baseline.slice(start(item)))![0]);
+
+/** The width a list written with leading zeros keeps its numbers at; 0 for a list without them. */
+function paddedWidth(md: MdNode, baseline: string): number {
+  if (!md.ordered) return 0;
+  const digits = digitsOf(md, baseline);
+  return digits.some((d) => d.length > 1 && d.startsWith('0')) ? Math.max(...digits.map((d) => d.length)) : 0;
+}
 
 /** The prefix up to `width` columns on the item's second non-blank line, or null when it has none that deep. */
 function ownContinuation(baseline: string, item: MdNode, width: number): string | null {
@@ -47,7 +57,7 @@ function ownContinuation(baseline: string, item: MdNode, width: number): string 
 /** The numbers a list's emitted items carry, following the original list's own convention. */
 function numbering(md: MdNode, block: PMNode, baseline: string) {
   if (!md.ordered) return () => null;
-  const nums: number[] = md.children.map((item: MdNode) => Number(/^\d+/.exec(baseline.slice(start(item)))![0]));
+  const nums = digitsOf(md, baseline).map(Number);
   const sequential = nums.every((v, i) => v === nums[0] + i);
   const constant = nums.every((v) => v === nums[0]);
   const first = block.attrs.start as number;
@@ -94,6 +104,8 @@ export function patchList(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Rew
   };
 
   const numberFor = numbering(md, block, baseline);
+  const width = paddedWidth(md, baseline);
+  // Set by each emitted item in turn: `layoutRun` calls back in output order, which numbering relies on.
   let prev: number | null = null;
   const steps = alignNodes(baseBlock, block);
   if (!steps) return null;
@@ -103,14 +115,14 @@ export function patchList(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Rew
     const num = numberFor(step, n, prev);
     prev = num;
     const next = block.child(step.next);
-    if (step.kind === 'keep') return withNumber(baseline.slice(start(items[step.base]), end(items[step.base])), num);
+    if (step.kind === 'keep') return withNumber(baseline.slice(start(items[step.base]), end(items[step.base])), num, width);
     const from = step.kind === 'change' ? step.base : owner;
     const original = from === null ? null : head(from);
     if (from === null || original === null) return null;
     const base = step.kind === 'change' ? baseBlock.child(step.base) : null;
     const newHead = base && base.attrs.checked === next.attrs.checked ? original : withBox(original, next.attrs.checked);
     if (newHead === null) return null;
-    const numbered = withNumber(newHead, num);
+    const numbered = withNumber(newHead, num, width);
     if (base) return changedItem(from, base, next, numbered);
     const cp = contPrefix(from, numbered);
     return cp === null ? null : numbered + prefixLines(serializeBlocks(next, ctx.flavor), cp);

@@ -34,7 +34,9 @@ function patch(block: PMNode, baseBlock: PMNode, ctx: RewriteCtx): string | null
 export function patchContainer(block: PMNode, baseBlock: PMNode, ctx: RewriteCtx): string | null {
   try {
     return patch(block, baseBlock, ctx);
-  } catch {
+  } catch (e) {
+    // Only a defect in a patcher throws; the block is rewritten, but a developer should hear of it.
+    if (import.meta.env.DEV) console.warn('Edtr: a list, quote or table could not be patched, so it was rewritten whole.', e);
     return null;
   }
 }
