@@ -58,6 +58,15 @@ const cmdInCell = (n: number, cmd: Command): Step => (state) => {
   return out;
 };
 
+// Typing into the `n`th table cell of the document.
+const typeInCell = (n: number, text: string): Step => (state) => {
+  const cells: number[] = [];
+  state.doc.descendants((node, p) => {
+    if (node.type.name === 'tableCell') cells.push(p + 1);
+  });
+  return state.apply(state.tr.insertText(text, cells[n]));
+};
+
 // Typing at the cursor, as after a command that moved it into a new cell.
 const type = (text: string): Step => (state) => state.apply(state.tr.insertText(text));
 
@@ -313,6 +322,48 @@ describe('patchTable: column alignment identifies a column', () => {
     const baseBlock = docFor(base).child(0);
     const ctx = { baseline: base, from: 0, to: base.length, flavor: detectFlavor(base, 'markdown'), docPath: null, ast: () => parseMarkdownAst(base) };
     expect(patchContainer(docFor(next).child(0), baseBlock, ctx)).toBe(next);
+  });
+});
+
+describe('patchTable: columns removed and added in one save', () => {
+  const SPARSE = '| F | A    | B          |\n|---|:----:|-----------:|\n| 1 | x    |            |\n| 2 |      |            |\n| 3 |      |            |\n';
+  const SPARSE2 = SPARSE.replace('|---|:----:|-----------:|', '|---|------|------------|');
+  const PLANS = '| Feature | Free | Pro      |\n|:--------|:----:|---------:|\n| a       | y    | y        |\n| b       | y    | y        |\n| c       |      | y        |\n';
+
+  it('a mostly empty column deleted and one added keeps the surviving column as written', () => {
+    expect(afterEdit(SPARSE, cmdAt('A', deleteColumn), cmdAt('B', addColumn('right')))).toBe(
+      '| F | B          |  |\n|---|-----------:|---|\n| 1 |            |  |\n| 2 |            |  |\n| 3 |            |  |\n',
+    );
+  });
+
+  it('the same without alignments', () => {
+    expect(afterEdit(SPARSE2, cmdAt('A', deleteColumn), cmdAt('B', addColumn('right')))).toBe(
+      '| F | B          |  |\n|---|------------|---|\n| 1 |            |  |\n| 2 |            |  |\n| 3 |            |  |\n',
+    );
+  });
+
+  it('a column swapped for a new one filled like it keeps the surviving column as written', () => {
+    const out = afterEdit(PLANS, cmdAt('Free', deleteColumn), cmdAt('Pro', addColumn('right')), typeInCell(5, 'y'), typeInCell(8, 'y'), typeInCell(11, 'y'));
+    expect(out).toBe(
+      '| Feature | Pro      |  |\n|:--------|---------:|---|\n| a       | y        | y |\n| b       | y        | y |\n| c       | y        | y |\n',
+    );
+  });
+
+  it('a column swapped for a new one filled in part keeps the surviving column as written', () => {
+    const out = afterEdit(PLANS, cmdAt('Free', deleteColumn), cmdAt('Pro', addColumn('right')), typeInCell(5, 'y'), typeInCell(8, 'y'));
+    expect(out).toBe(
+      '| Feature | Pro      |  |\n|:--------|---------:|---|\n| a       | y        | y |\n| b       | y        | y |\n| c       | y        |  |\n',
+    );
+  });
+
+  it('falls back when a realigned empty column could be either of two once a column is also added', () => {
+    const src = '| a |      |     |\n|---|:-----|----:|\n| 1 |      |     |\n';
+    expect(patched(src, 0, cmdInCell(1, setColumnAlign('right')), cmdInCell(2, addColumn('right')))).toBeNull();
+  });
+
+  it('falls back when one of two identical columns is deleted', () => {
+    const src = '| a |    |  |\n|---|----|--|\n| 1 |    |  |\n';
+    expect(patched(src, 0, cmdInCell(1, deleteColumn))).toBeNull();
   });
 });
 
