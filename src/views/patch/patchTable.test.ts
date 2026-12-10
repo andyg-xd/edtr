@@ -229,6 +229,39 @@ describe('patchTable: edge pipes', () => {
   });
 });
 
+describe('patchTable: column pairing', () => {
+  it('a short column edited while a column is added keeps its own padding and delimiter', () => {
+    const src = '| a    | b    |\n|:-----|-----:|\n| 1    | 2    |\n| 3    | 4    |';
+    expect(afterEdit(src, cmdAt('b', addColumn('right')), replaceText('2', 'xyz'))).toBe(
+      '| a    | b    |  |\n|:-----|-----:|---|\n| 1    | xyz    |  |\n| 3    | 4    |  |',
+    );
+  });
+
+  it('a short column edited while another column is deleted keeps its own padding and delimiter', () => {
+    const src = '| a    | b    | c    |\n|:-----|-----:|------|\n| 1    | 2    | 5    |\n| 3    | 4    | 6    |';
+    expect(afterEdit(src, cmdAt('c', deleteColumn), replaceText('2', 'xyz'))).toBe(
+      '| a    | b    |\n|:-----|-----:|\n| 1    | xyz    |\n| 3    | 4    |',
+    );
+  });
+
+  it('one-letter columns keep their padding when a row and a column are added to a header-only table', () => {
+    const src = '| a    | b    |\n|:-----|-----:|';
+    expect(afterEdit(src, cmdAt('a', addRow('below')), cmdAt('b', addColumn('right')))).toBe(
+      '| a    | b    |  |\n|:-----|-----:|---|\n|     |     |  |',
+    );
+  });
+
+  it("an edited column never takes a deleted column's padding or delimiter", () => {
+    const src = '| a  | b      |\n|:---|------:|\n| 1  | 2      |';
+    expect(afterEdit(src, cmdAt('b', deleteColumn), replaceText('1', '2'))).toBe('| a  |\n|:---|\n| 2  |');
+  });
+
+  it('falls back when columns were both removed and added with nothing to pair them', () => {
+    const src = '| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n';
+    expect(patched(src, 0, cmdAt('b', deleteColumn), cmdAt('c', deleteColumn), cmdAt('a', addColumn('right')))).toBeNull();
+  });
+});
+
 describe('patchTable: inside other containers', () => {
   const QUOTED = '> | a  | b |\n> |:---|---|\n> | c  | d |\n';
 
@@ -254,5 +287,19 @@ describe('patchTable: inside other containers', () => {
 describe('patchTable: the patcher wrote it', () => {
   it('returns the patched table for an alignment change', () => {
     expect(patched(T, 0, cmdAt('Name', setColumnAlign('center')))).toBe(T.replace('|:-------|', '|:------:|').slice(0, -1));
+  });
+
+  it('returns the patched table for a column added', () => {
+    expect(patched(T, 0, cmdAt('Qty', addColumn('right')))).toBe(
+      '| Name   | Qty |  |\n|:-------|----:|---|\n| apple  |   3 |  |\n| pear   |  12 |  |',
+    );
+  });
+
+  it('returns the patched table for a column deleted', () => {
+    expect(patched(T, 0, cmdAt('Name', deleteColumn))).toBe('| Qty |\n|----:|\n|   3 |\n|  12 |');
+  });
+
+  it('returns the patched table for the header row deleted', () => {
+    expect(patched(T, 0, cmdAt('Name', deleteRow))).toBe('| apple  |   3 |\n|:-------|----:|\n| pear   |  12 |');
   });
 });

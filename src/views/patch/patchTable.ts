@@ -1,7 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import type { FlavorProfile } from '../../doc/types';
 import { serializeTableCell } from '../markdownSerializer';
-import { alignChildren } from './align';
+import { alignChildren, type AlignStep } from './align';
 import { alignNodes } from './alignNodes';
 import { end, layoutRun, lineStart, start } from './layoutRun';
 import { sameContent } from './sameContent';
@@ -26,15 +26,69 @@ function columnSignatures(table: PMNode): string[] {
   return sigs;
 }
 
+interface Column {
+  index: number;
+  text: string;
+}
+
+const columns = (table: PMNode): Column[] => columnSignatures(table).map((text, index) => ({ index, text }));
+
 /**
  * Pairs whole columns, so that every row agrees on which column was added
- * or removed even where its own cells are empty. A cell past the header's
- * width keeps its index only when no column moved.
+ * or removed even where its own cells are empty. Two columns are as alike
+ * as the share of paired rows in which their cells are equal; a matching
+ * header, then their text, only break near-ties. A run of unpaired columns
+ * holding both a removed and an added one cannot be told apart: null. A
+ * cell past the header's width keeps its index only when no column moved.
  */
-function columnSources(base: PMNode, next: PMNode): ColumnSource {
+function columnSources(base: PMNode, next: PMNode, rowSteps: readonly AlignStep[]): ColumnSource | null {
+  const pairs: [number, number][] = [];
+  for (const step of rowSteps) if (step.kind === 'keep' || step.kind === 'change') pairs.push([step.base, step.next]);
+  // A cell missing from both rows (a short row) counts as equal.
+  const equalIn = ([b, n]: [number, number], j: number, k: number): boolean => {
+    const x = j < base.child(b).childCount ? base.child(b).child(j) : null;
+    const y = k < next.child(n).childCount ? next.child(n).child(k) : null;
+    return x && y ? sameContent(x, y, IGNORE_CELL_ATTRS) : x === y;
+  };
+  const counted = new Map<string, number>();
+  const agreeing = (j: number, k: number): number => {
+    const key = `${j},${k}`;
+    let n = counted.get(key);
+    if (n === undefined) {
+      n = pairs.filter((pair) => equalIn(pair, j, k)).length;
+      counted.set(key, n);
+    }
+    return n;
+  };
+  const headerPaired = pairs.some(([b, n]) => b === 0 && n === 0);
+  const score = (a: Column, b: Column): number => {
+    const share = pairs.length ? agreeing(a.index, b.index) / pairs.length : 0;
+    if (share < 0.5) return 0;
+    const header = headerPaired && equalIn([0, 0], a.index, b.index) ? 2 : 0;
+    return share + (0.001 * (bigramDice(a.text, b.text) + header)) / 3;
+  };
+  const steps = alignChildren(
+    columns(base),
+    columns(next),
+    (a, b) => pairs.length > 0 && agreeing(a.index, b.index) === pairs.length,
+    () => true,
+    score,
+    (c) => c.text.length,
+  );
+
   const map: (number | null)[] = new Array<number | null>(next.child(0).childCount).fill(null);
-  const steps = alignChildren(columnSignatures(base), columnSignatures(next), (a, b) => a === b, () => true, bigramDice, (s) => s.length);
-  for (const step of steps) if (step.kind === 'keep' || step.kind === 'change') map[step.next] = step.base;
+  let added = false;
+  let removed = false;
+  for (const step of steps) {
+    if (step.kind === 'insert') added = true;
+    else if (step.kind === 'delete') removed = true;
+    else {
+      if (added && removed) return null;
+      added = removed = false;
+      map[step.next] = step.base;
+    }
+  }
+  if (added && removed) return null;
   const unmoved = map.length === base.child(0).childCount && map.every((j, k) => j === k);
   return (k) => (k < map.length ? map[k] : unmoved ? k : undefined);
 }
@@ -118,14 +172,15 @@ export function patchTable(block: PMNode, baseBlock: PMNode, md: MdNode, ctx: Re
   const delim = parseDelimiterRow(line[1].slice(delimLead.length));
   if (!delim || delim.cells.length !== baseBlock.child(0).childCount) return null;
 
-  const source = columnSources(baseBlock, block);
+  const steps = alignNodes(baseBlock, block, IGNORE_CELL_ATTRS);
+  const source = columnSources(baseBlock, block, steps);
+  if (!source) return null;
   const delimiter = '\n' + delimLead + delimiterRow(delim, baseBlock, block, source);
   const ownRow = (i: number): RowText | null => {
     const own = parseRow(baseline, rows[i]);
     return own && own.cells.length === baseBlock.child(i).childCount ? own : null;
   };
 
-  const steps = alignNodes(baseBlock, block, IGNORE_CELL_ATTRS);
   const run = { from: start(md), outer, contPrefix: outer };
   const body = layoutRun(steps, rows, baseline, run, (n) => (n === 1 ? delimiter + '\n' : '\n'), (step, _n, owner) => {
     if (step.kind === 'keep') return baseline.slice(start(rows[step.base]), end(rows[step.base]));
